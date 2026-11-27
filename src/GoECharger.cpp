@@ -109,8 +109,9 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
     if(chargerLost) log.add(GOE_EV_CHARGER_OK);
     chargerLost = false;
     trackChanges(newForceState);
-    bool snapshotNow = firstRead || previousCar != carState;
     for(uint8_t i = 0; i < 3; i++) chargerCurrent[i] = latestChargerCurrent[i];
+    detectCarDone(now);
+    bool snapshotNow = firstRead || previousCar != carState;
     if(meterOk) lastMeterReading = meterReading;
 
     uint8_t safe = 0;
@@ -252,6 +253,25 @@ void GoECharger::trackChanges(uint8_t newForceState) {
     }
 }
 
+void GoECharger::detectCarDone(uint64_t now) {
+    // Charger allows charging, a car is connected and has charged this
+    // session, yet it draws nothing: the car itself stopped (target SoC,
+    // its own schedule). Requires 5 minutes to ride out short car pauses.
+    bool drawing = chargerCurrent[0] >= 1.0f || chargerCurrent[1] >= 1.0f || chargerCurrent[2] >= 1.0f;
+    bool candidate = chargeAllowed && (carState == 3 || carState == 4) && sessionEnergy > 100 && !drawing;
+    if(!candidate) {
+        idleSince = 0;
+        carDone = false;
+        return;
+    }
+    if(idleSince == 0) idleSince = now;
+    if(!carDone && now - idleSince >= 300000) {
+        carDone = true;
+        float tenths = sessionEnergy / 100.0f;
+        log.add(GOE_EV_CAR_DONE, tenths > 32767 ? 32767 : (int16_t) tenths);
+    }
+}
+
 void GoECharger::noteOwnForce(uint8_t value) {
     forceState = value;
     forceByUs = true;
@@ -265,8 +285,8 @@ void GoECharger::writeSnapshot(uint64_t now, AmsData& meter, bool force) {
 
     char info[160];
     snprintf_P(info, sizeof(info),
-        PSTR("mode=%u car=%u frc=%u amp=%u tcl=%u safe=%u fuse=%u hour=%u meter=%.1f/%.1f/%.1f charger=%.1f/%.1f/%.1f p=%.0f"),
-        config.mode, carState, forceState, requestedCurrent, currentLimit, safeCurrent,
+        PSTR("mode=%u car=%u ms=%u frc=%u amp=%u tcl=%u safe=%u fuse=%u hour=%u meter=%.1f/%.1f/%.1f charger=%.1f/%.1f/%.1f p=%.0f"),
+        config.mode, carState, modelStatus, forceState, requestedCurrent, currentLimit, safeCurrent,
         fuseCurrentLimit, peakCurrentLimit,
         meter.getL1Current(), meter.getL2Current(), meter.getL3Current(),
         chargerCurrent[0], chargerCurrent[1], chargerCurrent[2], chargerPower);
@@ -288,7 +308,7 @@ void GoECharger::clearPauseState() {
 
 bool GoECharger::readStatus(float chargerCurrent[3], uint8_t& activePhases, uint8_t& forceState) {
     char url[256];
-    snprintf_P(url, sizeof(url), PSTR("http://%s:%u/api/status?filter=car,err,frc,nrg,acu,alw,cbl,cus,wh,pnp,amp,ama,tma,psm"), config.host, config.port);
+    snprintf_P(url, sizeof(url), PSTR("http://%s:%u/api/status?filter=car,err,frc,nrg,acu,alw,cbl,cus,wh,pnp,amp,ama,tma,psm,modelStatus"), config.host, config.port);
 
     HTTPClient http;
     http.setReuse(false);
@@ -338,11 +358,14 @@ bool GoECharger::readStatus(float chargerCurrent[3], uint8_t& activePhases, uint
     uint8_t newCar = doc["car"].is<uint8_t>() ? doc["car"].as<uint8_t>() : 0;
     uint8_t newError = doc["err"].is<uint8_t>() ? doc["err"].as<uint8_t>() : 0;
     uint8_t newAmp = doc["amp"].is<uint8_t>() ? doc["amp"].as<uint8_t>() : 0;
+    uint8_t newModelStatus = doc["modelStatus"].is<uint8_t>() ? doc["modelStatus"].as<uint8_t>() : 0;
     if(seenInitialized) {
         if(newCar != carState) log.add(GOE_EV_CAR, carState, newCar);
         if(newAmp != requestedCurrent) log.add(GOE_EV_AMP, requestedCurrent, newAmp);
         if(newError != chargerError && newError != 0) log.add(GOE_EV_CHARGER_ERROR, newError);
+        if(newModelStatus != modelStatus) log.add(GOE_EV_REASON, modelStatus, newModelStatus);
     }
+    modelStatus = newModelStatus;
     carState = newCar;
     chargerError = newError;
     requestedCurrent = newAmp;

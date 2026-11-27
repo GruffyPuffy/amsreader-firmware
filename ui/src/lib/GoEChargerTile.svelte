@@ -31,6 +31,20 @@
         4: "Lock failed",
         5: "Unlocked after power loss"
     };
+    // go-e modelStatus: the charger's own reason for charging or not.
+    const reasons = {
+        0: "No control data", 1: "Overtemperature", 2: "Waiting for access (RFID/app)",
+        3: "Forced on", 4: "Forced off", 5: "Charger scheduler", 6: "Energy limit reached",
+        7: "Cheap price (go-e)", 8: "Automatic stop: test charge", 9: "Automatic stop: not enough time",
+        10: "Automatic stop", 11: "Automatic stop: no clock", 12: "Solar surplus",
+        13: "Fallback: go-e default", 14: "Fallback: go-e scheduler", 15: "Fallback: default",
+        16: "Fallback: go-e price", 17: "Fallback: price", 18: "Fallback: automatic stop",
+        19: "Car keep-alive", 20: "Charge pause not allowed", 22: "Simulated unplug",
+        23: "Phase switch", 24: "Minimum pause", 26: "Error", 27: "Load management",
+        28: "OCPP", 29: "Reconnect delay", 30: "Adapter blocking", 31: "Under-frequency",
+        32: "Unbalanced load", 33: "Discharging PV battery", 34: "Grid monitoring", 35: "OCPP fallback"
+    };
+    function reason(v) { return t.reasons?.[v] ?? reasons[v] ?? `#${v}`; }
     const phaseModes = { 0: "auto", 1: "forced 1-phase", 2: "forced 3-phase" };
     const constraints = {
         1: "Main fuse",
@@ -79,6 +93,8 @@
             case 15: return `Charger error: ${chargerErrors[a] ?? a}`;
             case 16: return `Pause handed back (${force(a)})`;
             case 17: return `Command to charger failed (${a})`;
+            case 18: return `Car stopped by itself (target SoC/schedule), ${(a / 10).toFixed(1)} kWh this session`;
+            case 19: return `Charger reason: ${reason(a)} → ${reason(b)}`;
         }
         return `Event ${code}`;
     }
@@ -93,10 +109,12 @@
         return "up " + Math.round(e[1] / 60) + "m";
     }
 
-    $: operatingState = charger?.frc == 1
+    $: operatingState = charger?.done
+        ? (t.done ?? "Done (car stopped)")
+        : charger?.frc == 1
         ? (charger?.op ? (t.paused_by_us ?? "Paused by amsleser") : (t.paused_external ?? "Blocked (app/Tibber)"))
         : car(charger?.car);
-    $: stateClass = charger?.frc == 1 ? "bd-yellow" : (charger?.car == 2 ? "bd-on" : "bd-off");
+    $: stateClass = charger?.done ? "bd-on" : charger?.frc == 1 ? "bd-yellow" : (charger?.car == 2 ? "bd-on" : "bd-off");
     $: cableConnected = charger?.car >= 2 && charger?.car <= 5;
     $: activeConstraint = t.constraints?.[charger?.bc] ?? constraints[charger?.bc] ?? "—";
     $: events = charger?.ev ?? [];
@@ -149,6 +167,7 @@
                     <strong>{force(charger.frc)}</strong>
                     <span class="text-xs text-gray-500">({t.force_help?.[charger.frc] ?? forceHelp[charger.frc]})</span>
                 </div>
+                <div class="text-xs text-gray-500">{t.reason ?? "Charger says"}: {reason(charger.ms)}</div>
                 <div class="text-xs text-gray-500">
                     {#if charger.frc != 0}
                         {t.set_by ?? "Set by"}: {charger.fu ? "amsleser" : (t.external ?? "app/Tibber/button")}

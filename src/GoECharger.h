@@ -44,6 +44,8 @@ public:
     bool ownsPause() const { return pause.ownsPause(); }
     bool isPauseSuspended() const { return pause.isSuspended(); }
     uint8_t getCarState() const { return carState; }
+    uint8_t getModelStatus() const { return modelStatus; }
+    bool isCarDone() const { return carDone; }
     uint8_t getChargerError() const { return chargerError; }
     uint8_t getAllowedCurrent() const { return allowedCurrent; }
     uint8_t getRequestedCurrent() const { return requestedCurrent; }
@@ -122,6 +124,7 @@ private:
     bool meterIsUsable(AmsData& meter, uint16_t mainFuse, uint64_t now);
     void regulate(uint64_t now, uint8_t safe);
     void trackChanges(uint8_t newForceState);
+    void detectCarDone(uint64_t now);
     void noteOwnForce(uint8_t value);
     void writeSnapshot(uint64_t now, AmsData& meter, bool force);
     void savePauseState(uint8_t previousForce);
@@ -147,6 +150,9 @@ private:
     uint8_t forceState = 0;
     bool forceByUs = false;
     uint8_t carState = 0;
+    uint8_t modelStatus = 0;
+    bool carDone = false;
+    uint64_t idleSince = 0;
     uint8_t chargerError = 0;
     uint8_t allowedCurrent = 0;
     uint8_t requestedCurrent = 0;
