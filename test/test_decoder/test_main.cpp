@@ -63,7 +63,10 @@ void test_decode_iskra_gh956(void) {
 void harness_emit_golden(void);
 void test_unencrypted_golden(void);
 void test_iskra_am550_slovenia(void);
+void test_iskra_ie5_croatia_tariffs(void);
 void test_aidon_norway_list2(void);
+void test_energy_register_full_resolution(void);
+void test_landisgyr_e450_slovenia(void);
 void test_kamstrup_norway(void);
 void test_kamstrup_timezone(void);
 void test_meter_clock_is_timezone_independent(void);
@@ -85,6 +88,11 @@ void test_stale_reading_keeps_estimate_flagged(void);
 void test_stale_detector_gives_up_after_two(void);
 void test_stale_detector_needs_hourly_cadence(void);
 void test_stale_flag_clears_on_subhour_packet(void);
+void test_stale_detector_needs_integrated_evidence(void);
+void test_stale_detector_ignores_small_estimate(void);
+void test_stale_detector_flags_register_repeat_with_current_clock(void);
+void test_stale_detector_flags_partial_repeat(void);
+void test_stale_history_replay(void);
 
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "gen") == 0) {
@@ -96,11 +104,14 @@ int main(int argc, char** argv) {
     RUN_TEST(test_hdlc_rejects_short_buffer);
     RUN_TEST(test_decode_iskra_gh956);
     RUN_TEST(test_iskra_am550_slovenia);
+    RUN_TEST(test_iskra_ie5_croatia_tariffs);
     RUN_TEST(test_aidon_norway_list2);
+    RUN_TEST(test_landisgyr_e450_slovenia);
     RUN_TEST(test_kamstrup_norway);
     RUN_TEST(test_kamstrup_timezone);
     RUN_TEST(test_meter_clock_is_timezone_independent);
     RUN_TEST(test_dsmr_accepts_lf_and_crlf);
+    RUN_TEST(test_energy_register_full_resolution);
     RUN_TEST(test_unencrypted_golden);
     RUN_TEST(test_encrypted_decode);
     RUN_TEST(test_encrypted_iskra_787);
@@ -116,5 +127,10 @@ int main(int argc, char** argv) {
     RUN_TEST(test_stale_detector_gives_up_after_two);
     RUN_TEST(test_stale_detector_needs_hourly_cadence);
     RUN_TEST(test_stale_flag_clears_on_subhour_packet);
+    RUN_TEST(test_stale_detector_needs_integrated_evidence);
+    RUN_TEST(test_stale_detector_ignores_small_estimate);
+    RUN_TEST(test_stale_detector_flags_register_repeat_with_current_clock);
+    RUN_TEST(test_stale_detector_flags_partial_repeat);
+    RUN_TEST(test_stale_history_replay);
     return UNITY_END();
 }

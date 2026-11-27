@@ -1,5 +1,5 @@
 <script>
-    import { zeropad, addHours, exportcol } from './Helpers.js';
+    import { zeropad, addHours, exportcol, niceAxis } from './Helpers.js';
     import BarChart from './BarChart.svelte';
     import { translationsStore } from './TranslationService.js';
 
@@ -25,10 +25,7 @@
         let points = [];
         min = max = 0;
         let cur = new Date();
-        let lm = new Date();
-        lm.setDate(0);
-        lm.setHours(12);
-        let clock_adjust = ((lm.getHours() - lm.getUTCHours())%24) - sysinfo.clock_offset;
+        let clock_adjust = -cur.getTimezoneOffset()/60 - sysinfo.clock_offset;
         let currentHour = cur.getUTCHours();
         addHours(cur, -clock_adjust-24);
         for(i = currentHour; i<24; i++) {
@@ -79,31 +76,10 @@
         };
 
         min *= -1;
-        let range = Math.max(max, Math.abs(min));
-
-        if(min < 0) {
-            min = Math.min((range/4)*-1, min);
-            let yTicksNum = Math.ceil((Math.abs(min)/range) * 4);
-            let yTickDistDown = min/yTicksNum;
-            for(i = 1; i < yTicksNum+1; i++) {
-                let val = (yTickDistDown*i);
-                yTicks.push({
-                    value: val,
-                    label: (val/10).toFixed(1)
-                });
-            }
-        }
-
-        max = Math.max((range/4), max);
-        let xTicksNum = Math.ceil((max/range) * 4);
-        let yTickDistUp = max/xTicksNum;
-        for(i = 0; i < xTicksNum+1; i++) {
-            let val = (yTickDistUp*i);
-            yTicks.push({
-                value: val,
-                label: (val/10).toFixed(1)
-            });
-        }
+        let axis = niceAxis(min / 10, max / 10, 10);
+        min = axis.min;
+        max = axis.max;
+        yTicks = axis.ticks;
 
         config = {
             title: title,

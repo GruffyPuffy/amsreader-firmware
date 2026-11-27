@@ -89,7 +89,7 @@ uint16_t JsonMqttHandler::appendJsonFooter(EnergyAccounting* ea, uint16_t pos) {
         peaks += String(ea->getPeak(i).value / 100.0, 2);
     }
     
-    return snprintf_P(json+pos, BUF_SIZE_COMMON-pos, PSTR("%s\"%sh\":%.3f,\"%sd\":%.2f,\"%sm\":%.1f,\"%st\":%d,\"%sx\":%.2f,\"%she\":%.3f,\"%sde\":%.2f,\"%sme\":%.1f,\"peaks\":[%s]%s"),
+    return snprintf_P(json+pos, BUF_SIZE_COMMON-pos, PSTR("%s\"%sh\":%.3f,\"%sd\":%.2f,\"%sm\":%.1f,\"%st\":%d,\"%sx\":%.2f,\"%she\":%.3f,\"%sde\":%.2f,\"%sme\":%.1f,\"%shl\":%u,\"%shp\":%.3f,\"%shb\":%.2f,\"%shh\":%.2f,\"%shs\":\"%s\",\"peaks\":[%s]%s"),
         strlen(pf) == 0 ? "},\"realtime\":{" : ",",
         pf,
         ea->getUseThisHour(),
@@ -107,6 +107,16 @@ uint16_t JsonMqttHandler::appendJsonFooter(EnergyAccounting* ea, uint16_t pos) {
         ea->getProducedToday(),
         pf,
         ea->getProducedThisMonth(),
+        pf,
+        ea->getSecondsLeftThisHour(),
+        pf,
+        ea->getProjectedThisHour(),
+        pf,
+        ea->getBudgetThisHour(),
+        pf,
+        ea->getHeadroom(),
+        pf,
+        capacityStatusName(ea->getCapacityStatus()),
         peaks.c_str(),
         strlen(pf) == 0 ? "}" : ""
     );
@@ -490,7 +500,8 @@ bool JsonMqttHandler::publishSystem(HwTools* hw, PriceService* ps, EnergyAccount
 }
 
 uint8_t JsonMqttHandler::getFormat() {
-    return 0;
+    // This handler serves formats 0, 5 and 6; report the configured one
+    return format;
 }
 
 bool JsonMqttHandler::publishRaw(uint8_t* raw, size_t length) {
@@ -665,14 +676,14 @@ void JsonMqttHandler::handleConfigMessage(JsonObject& configObj) {
                 if(enabled) {
                     if(encryptionObj.containsKey(F("k"))) {
                         String encryptionKeyHex = encryptionObj[F("k")];
-                        if(encryptionKeyHex.length() == 16) {
-                           fromHex(newConfig.encryptionKey, encryptionKeyHex, 16);
+                        if(encryptionKeyHex.length() == sizeof(newConfig.encryptionKey) * 2) {
+                            fromHex(newConfig.encryptionKey, encryptionKeyHex, sizeof(newConfig.encryptionKey));
                         }
                     }
                     if(encryptionObj.containsKey(F("a"))) {
                         String authenticationKeyHex = encryptionObj[F("a")];
-                        if(authenticationKeyHex.length() == 16) {
-                            fromHex(newConfig.authenticationKey, authenticationKeyHex, 16);
+                        if(authenticationKeyHex.length() == sizeof(newConfig.authenticationKey) * 2) {
+                            fromHex(newConfig.authenticationKey, authenticationKeyHex, sizeof(newConfig.authenticationKey));
                         }
                     }
                 } else {

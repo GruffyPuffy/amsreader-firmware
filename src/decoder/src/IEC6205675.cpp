@@ -16,7 +16,7 @@ IEC6205675::IEC6205675(const char* d, Timezone* tz, uint8_t useMeterType, MeterC
 #else
 IEC6205675::IEC6205675(const char* d, Timezone* tz, uint8_t useMeterType, MeterConfig* meterConfig, DataParserContext &ctx, AmsData &state, Stream* debugger) {
 #endif
-    float val;
+    double val;
     char str[64];
 
     this->packageTimestamp = time(nullptr); // ctx.timestamp is mostly garbage, so we use current time as package timestamp
@@ -220,18 +220,22 @@ IEC6205675::IEC6205675(const char* d, Timezone* tz, uint8_t useMeterType, MeterC
                 lastUpdateMillis = millis64();
             } else if(data->base.length == 0x0C) {
                 CosemData* no3 = getCosemDataAt(3, ((char *) (d)));
-                if(no3->base.type == CosemTypeBoolean) {
+                if(no3->base.type == CosemTypeBoolean || no3->base.type == CosemTypeEnum) {
                     apply(state);
                     listType = state.getListType() > 3 ? state.getListType() : 3;
 
                     // 42.0.0 COSEM logical device name
                     idx++;
 
-                    // 96.1.3 Device ID 4
+                    // 96.1.3 Device ID 4. The 1 s frame leads with 96.1.2, a different
+                    // register, so only use this one when no id is known yet. Taking
+                    // both would flip the meter id (MQTT topic, HA entity) every frame.
                     data = getCosemDataAt(idx++, ((char *) (d)));
-                    memcpy(str, data->oct.data, data->oct.length);
-                    str[data->oct.length] = 0x00;
-                    strncpy(meterId, str, sizeof(meterId) - 1);
+                    if(meterId[0] == '\0') {
+                        memcpy(str, data->oct.data, data->oct.length);
+                        str[data->oct.length] = 0x00;
+                        strncpy(meterId, str, sizeof(meterId) - 1);
+                    }
 
                     // 96.3.10 Disconnect control
                     // 96.14.0 Currently acrive energy tariff
@@ -577,16 +581,24 @@ IEC6205675::IEC6205675(const char* d, Timezone* tz, uint8_t useMeterType, MeterC
                 activeImportCounter = ntohl(data->dlu.data) / 1000.0;
 
                 // 1.8.1
+                data = getCosemDataAt(idx++, ((char *) (d)));
+                activeImportCounterTariff1 = ntohl(data->dlu.data) / 1000.0;
+
                 // 1.8.2
-                idx += 2;
-                
+                data = getCosemDataAt(idx++, ((char *) (d)));
+                activeImportCounterTariff2 = ntohl(data->dlu.data) / 1000.0;
+
                 // 2.8.0
                 data = getCosemDataAt(idx++, ((char *) (d)));
                 activeExportCounter = ntohl(data->dlu.data) / 1000.0;
 
                 // 2.8.1
+                data = getCosemDataAt(idx++, ((char *) (d)));
+                activeExportCounterTariff1 = ntohl(data->dlu.data) / 1000.0;
+
                 // 2.8.2
-                idx += 2;
+                data = getCosemDataAt(idx++, ((char *) (d)));
+                activeExportCounterTariff2 = ntohl(data->dlu.data) / 1000.0;
 
                 // 5.8.0
                 // 6.8.0
@@ -602,9 +614,13 @@ IEC6205675::IEC6205675(const char* d, Timezone* tz, uint8_t useMeterType, MeterC
                 data = getCosemDataAt(idx++, ((char *) (d)));
                 activeExportPower = ntohl(data->dlu.data);
 
-                // 13.7.0
+                // 13.7.0 (LongUnsigned on IE.5, see #1072)
                 data = getCosemDataAt(idx++, ((char *) (d)));
-                powerFactor= ntohl(data->dlu.data) / 1000.0;
+                if(data->base.type == CosemTypeLongUnsigned) {
+                    powerFactor = ntohs(data->lu.data) / 1000.0;
+                } else {
+                    powerFactor = ntohl(data->dlu.data) / 1000.0;
+                }
 
                 // 21.7.0
                 data = getCosemDataAt(idx++, ((char *) (d)));
@@ -664,16 +680,24 @@ IEC6205675::IEC6205675(const char* d, Timezone* tz, uint8_t useMeterType, MeterC
                 activeImportCounter = ntohl(data->dlu.data) / 1000.0;
 
                 // 1.8.1
+                data = getCosemDataAt(idx++, ((char *) (d)));
+                activeImportCounterTariff1 = ntohl(data->dlu.data) / 1000.0;
+
                 // 1.8.2
-                idx += 2;
-                
+                data = getCosemDataAt(idx++, ((char *) (d)));
+                activeImportCounterTariff2 = ntohl(data->dlu.data) / 1000.0;
+
                 // 2.8.0
                 data = getCosemDataAt(idx++, ((char *) (d)));
                 activeExportCounter = ntohl(data->dlu.data) / 1000.0;
 
                 // 2.8.1
+                data = getCosemDataAt(idx++, ((char *) (d)));
+                activeExportCounterTariff1 = ntohl(data->dlu.data) / 1000.0;
+
                 // 2.8.2
-                idx += 2;
+                data = getCosemDataAt(idx++, ((char *) (d)));
+                activeExportCounterTariff2 = ntohl(data->dlu.data) / 1000.0;
 
                 // 1.7.0
                 data = getCosemDataAt(idx++, ((char *) (d)));
@@ -897,6 +921,11 @@ IEC6205675::IEC6205675(const char* d, Timezone* tz, uint8_t useMeterType, MeterC
                 }
             } 
         }
+        // Sagemcom T210-D carries no list id; it is only known by its system
+        // title. Identify it here so the Sagemcom handling below is reached.
+        if(meterType == AmsTypeUnknown && memcmp(ctx.system_title, "SAGY", 4) == 0) {
+            meterType = AmsTypeSagemcom;
+        }
 
         uint8_t str_len = 0;
         str_len = getString(AMS_OBIS_VERSION, sizeof(AMS_OBIS_VERSION), ((char *) (d)), str);
@@ -1097,13 +1126,35 @@ IEC6205675::IEC6205675(const char* d, Timezone* tz, uint8_t useMeterType, MeterC
             listType = 4;
             l2activeExportCounter = val/1000;
         }
-        val = getNumber(AMS_OBIS_ACTIVE_EXPORT_L2_COUNT, sizeof(AMS_OBIS_ACTIVE_EXPORT_L2_COUNT), ((char *) (d)));
+        val = getNumber(AMS_OBIS_ACTIVE_EXPORT_L3_COUNT, sizeof(AMS_OBIS_ACTIVE_EXPORT_L3_COUNT), ((char *) (d)));
         if (val != NOVALUE) {
             listType = 4;
             l3activeExportCounter = val/1000;
         }
 
 
+
+        // Kaifa KFM_001 sent with OBIS codes (seen in Sweden, #242, #558, #629)
+        // carries no scaler, so voltage and current arrive in 0.1 V and 0.001 A,
+        // the same units the positional KFM_001 list uses. Austrian Kaifa sends
+        // a scaler and no KFM_001 list id, so it is not affected. Scaling is only
+        // applied when the user has not set a multiplier, so installations that
+        // already compensate with multipliers keep their readings.
+        if(meterType == AmsTypeKaifa && strncmp(listId, "KFM_001", 7) == 0) {
+            CosemData* u1 = findObis(AMS_OBIS_VOLTAGE_L1, sizeof(AMS_OBIS_VOLTAGE_L1), ((char *) (d)));
+            if(u1 != NULL && !hasScaler(u1)) {
+                if(meterConfig->voltageMultiplier == 0) {
+                    l1voltage /= 10.0;
+                    l2voltage /= 10.0;
+                    l3voltage /= 10.0;
+                }
+                if(meterConfig->amperageMultiplier == 0) {
+                    l1current /= 1000.0;
+                    l2current /= 1000.0;
+                    l3current /= 1000.0;
+                }
+            }
+        }
 
         if(meterType == AmsTypeKamstrup) {
             if(listType >= 3) {
@@ -1133,14 +1184,15 @@ IEC6205675::IEC6205675(const char* d, Timezone* tz, uint8_t useMeterType, MeterC
             if(l3PowerFactor != 0)
                 l3PowerFactor /= 100;
         } else if(meterType == AmsTypeSagemcom) {
+            // First element is the clock (no OBIS code)
             CosemData* meterTs = getCosemDataAt(1, ((char *) (d)));
-            if(meterTs != NULL) {
+            if(meterTs != NULL && meterTs->base.type == CosemTypeOctetString && meterTs->oct.length == 0x0C) {
                 AmsOctetTimestamp* amst = (AmsOctetTimestamp*) meterTs;
-                time_t ts = decodeCosemDateTime(amst->dt);
-                meterTimestamp = ts;
+                meterTimestamp = adjustForKnownIssues(amst->dt, tz, meterType);
             }
 
-            CosemData* mid = getCosemDataAt(58, ((char *) (d))); // TODO: Get last item
+            // Last element is the meter serial number
+            CosemData* mid = getLastElement(((char *) (d)), ctx.length);
             if(mid != NULL) {
                 switch(mid->base.type) {
                     case CosemTypeString:
@@ -1227,6 +1279,65 @@ IEC6205675::IEC6205675(const char* d, Timezone* tz, uint8_t useMeterType, MeterC
             meterId[--len] = '\0';
         }
     }
+}
+
+// Size in bytes of the COSEM element at pos, nested structures included.
+// Returns 0 if it would run past end.
+static uint16_t cosemElementSize(const uint8_t* pos, const uint8_t* end) {
+    if(pos >= end) return 0;
+    uint16_t size;
+    switch(pos[0]) {
+        case CosemTypeArray:
+        case CosemTypeStructure: {
+            if(pos + 1 >= end) return 0;
+            uint8_t count = pos[1];
+            size = 2;
+            for(uint8_t i = 0; i < count; i++) {
+                uint16_t s = cosemElementSize(pos + size, end);
+                if(s == 0) return 0;
+                size += s;
+            }
+            return size;
+        }
+        case CosemTypeOctetString:
+        case CosemTypeString:
+            if(pos + 1 >= end) return 0;
+            size = 2 + pos[1];
+            break;
+        case CosemTypeLongSigned:
+        case CosemTypeLongUnsigned:
+            size = 3;
+            break;
+        case CosemTypeDLongSigned:
+        case CosemTypeDLongUnsigned:
+            size = 5;
+            break;
+        case CosemTypeLong64Signed:
+        case CosemTypeLong64Unsigned:
+            size = 9;
+            break;
+        case CosemTypeNull:
+            size = 1;
+            break;
+        default:
+            size = 2;
+    }
+    return pos + size <= end ? size : 0;
+}
+
+CosemData* IEC6205675::getLastElement(const char* ptr, uint16_t length) {
+    const uint8_t* pos = (const uint8_t*) ptr;
+    const uint8_t* end = pos + length;
+    if(length < 2 || (pos[0] != CosemTypeStructure && pos[0] != CosemTypeArray)) return NULL;
+    uint8_t count = pos[1];
+    if(count == 0) return NULL;
+    pos += 2;
+    for(uint8_t i = 0; i < count - 1; i++) {
+        uint16_t s = cosemElementSize(pos, end);
+        if(s == 0) return NULL;
+        pos += s;
+    }
+    return cosemElementSize(pos, end) == 0 ? NULL : (CosemData*) pos;
 }
 
 CosemData* IEC6205675::getCosemDataAt(uint8_t index, const char* ptr) {
@@ -1331,14 +1442,36 @@ uint8_t IEC6205675::getString(uint8_t* obis, int matchlength, const char* ptr, c
     return 0;
 }
 
-float IEC6205675::getNumber(uint8_t* obis, int matchlength, const char* ptr) {
+bool IEC6205675::hasScaler(CosemData* item) {
+    if(item == NULL) return false;
+    char* pos = ((char*) item);
+    switch(item->base.type) {
+        case CosemTypeLongSigned:
+        case CosemTypeLongUnsigned:
+            pos += 3;
+            break;
+        case CosemTypeDLongSigned:
+        case CosemTypeDLongUnsigned:
+            pos += 5;
+            break;
+        case CosemTypeLong64Signed:
+        case CosemTypeLong64Unsigned:
+            pos += 9;
+            break;
+        default:
+            return false;
+    }
+    return pos[0] == 0x02 && pos[1] == 0x02;
+}
+
+double IEC6205675::getNumber(uint8_t* obis, int matchlength, const char* ptr) {
     CosemData* item = findObis(obis, matchlength, ptr);
     return getNumber(item);
 }
 
-float IEC6205675::getNumber(CosemData* item) {
+double IEC6205675::getNumber(CosemData* item) {
     if(item != NULL) {
-        float ret = 0.0;
+        double ret = 0.0;
         char* pos = ((char*) item);
         switch(item->base.type) {
             case CosemTypeLongSigned: {

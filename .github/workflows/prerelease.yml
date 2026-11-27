@@ -11,11 +11,20 @@ jobs:
     steps:
     - name: Check out code from repo
       uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
     - name: Get release version for filenames
       id: release_tag
       env:
         GITHUB_REF: ${{ github.ref }}
       run: echo ::set-output name=tag::$(echo ${GITHUB_REF:11})
+
+    # Previous tag of any kind: rc1 compares against the last stable release,
+    # later RCs only against the RC before them. release.yml compares the final
+    # release against the last stable tag, so it still lists every change.
+    - name: Find previous tag
+      id: prev_tag
+      run: echo "tag=$(git describe --tags --abbrev=0 HEAD^)" >> "$GITHUB_OUTPUT"
 
     - name: Create release with release notes
       id: create_release
@@ -23,6 +32,8 @@ jobs:
       with:
         name: Release candidate v${{ steps.release_tag.outputs.tag }}
         prerelease: true
+        generateReleaseNotes: true
+        generateReleaseNotesPreviousTag: ${{ steps.prev_tag.outputs.tag }}
 
     outputs:
       version: ${{ steps.release_tag.outputs.tag }}

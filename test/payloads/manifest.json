@@ -198,6 +198,17 @@
   "expect": "ok"
  },
  {
+  "file": "iskraemeco/gh1174-1.hex",
+  "manufacturer": "iskraemeco",
+  "source": "#1174",
+  "model": "IE.5",
+  "country": "Croatia",
+  "protocol": "DLMS",
+  "format": "hex",
+  "encrypted": false,
+  "expect": "ok"
+ },
+ {
   "file": "iskraemeco/gh615-1.hex",
   "manufacturer": "iskraemeco",
   "source": "#615",
@@ -704,8 +715,8 @@
   "manufacturer": "kaifa",
   "source": "#905",
   "model": "MA309 (serial 1KFM0200169986/169990)",
-  "country": "Poland",
-  "protocol": "DSMR+DLMS",
+  "country": "",
+  "protocol": "DLMS over M-Bus",
   "format": "hex",
   "encrypted": true,
   "expect": "edge",
@@ -862,6 +873,17 @@
   "model": "Omnipower (6841131BN24510101)",
   "country": "Denmark",
   "protocol": "DLMS",
+  "format": "hex",
+  "encrypted": false,
+  "expect": "ok"
+ },
+ {
+  "file": "kamstrup/gh1191-1.hex",
+  "manufacturer": "kamstrup",
+  "source": "#1191",
+  "model": "Omnipower (Kamstrup_V0001)",
+  "country": "Finland",
+  "protocol": "HDLC",
   "format": "hex",
   "encrypted": false,
   "expect": "ok"
@@ -1410,6 +1432,28 @@
   "source": "#949",
   "model": "E450",
   "country": "Switzerland",
+  "protocol": "HDLC",
+  "format": "hex",
+  "encrypted": false,
+  "expect": "ok"
+ },
+ {
+  "file": "landis-gyr/em-si2026-1.hex",
+  "manufacturer": "landis-gyr",
+  "source": "email 2026-09-08",
+  "model": "E450 (ZMXi3, IDIS 2DLM)",
+  "country": "Slovenia",
+  "protocol": "HDLC",
+  "format": "hex",
+  "encrypted": false,
+  "expect": "ok"
+ },
+ {
+  "file": "landis-gyr/em-si2026-2.hex",
+  "manufacturer": "landis-gyr",
+  "source": "email 2026-09-08",
+  "model": "E450 (ZMXi3, IDIS 2DLM)",
+  "country": "Slovenia",
   "protocol": "HDLC",
   "format": "hex",
   "encrypted": false,

@@ -9,6 +9,7 @@
 #include "AmsStorage.h"
 #include "FirmwareVersion.h"
 #include "crc.h"
+#include "LocalDay.h"
 #include <cmath>
 #include <cstddef>
 
@@ -81,13 +82,26 @@ bool EnergyAccounting::update(time_t now, uint64_t lastUpdatedMillis, uint8_t li
     }
 
     bool ret = false;
+    lastImportPower = activeImportPower;
     tmElements_t local;
     breakTime(tz->toLocal(now), local);
+    // Not local.Hour: that repeats when DST ends, and the repeated hour would never be closed
+    uint8_t hourOfDay = hoursSinceLocalMidnight(tz, now);
 
     if(!init) {
         realtimeData->lastImportUpdateMillis = 0;
         realtimeData->lastExportUpdateMillis = 0;
-        realtimeData->currentHour = local.Hour;
+        // The realtime struct survives a soft reboot. Its hour accumulators are
+        // only worth keeping when they belong to the hour we are in now; then
+        // calcDayCost() adds them to the day, which it otherwise rebuilds from
+        // completed hours only.
+        if(realtimeData->currentDay != local.Day || realtimeData->currentHour != hourOfDay) {
+            realtimeData->use = 0;
+            realtimeData->produce = 0;
+            realtimeData->costHour = 0;
+            realtimeData->incomeHour = 0;
+        }
+        realtimeData->currentHour = hourOfDay;
         realtimeData->currentDay = local.Day;
         if(!load()) {
             data = { 7, local.Month, 
@@ -108,7 +122,7 @@ bool EnergyAccounting::update(time_t now, uint64_t lastUpdatedMillis, uint8_t li
         calcDayCost();
     }
 
-    if(local.Hour != realtimeData->currentHour && (listType >= 3 || local.Minute == 1)) {
+    if(hourOfDay != realtimeData->currentHour && (listType >= 3 || local.Minute == 1)) {
         tmElements_t oneHrAgo, oneHrAgoLocal;
         breakTime(now-3600, oneHrAgo);
         uint16_t val = round(ds->getHourImport(oneHrAgo.Hour) / 10.0);
@@ -116,7 +130,7 @@ bool EnergyAccounting::update(time_t now, uint64_t lastUpdatedMillis, uint8_t li
         breakTime(tz->toLocal(now-3600), oneHrAgoLocal);
         ret |= updateMax(val, oneHrAgoLocal.Day, oneHrAgoLocal.Hour);
 
-        realtimeData->currentHour = local.Hour; // Need to be defined here so that day cost is correctly calculated
+        realtimeData->currentHour = hourOfDay; // Need to be defined here so that day cost is correctly calculated
 
         realtimeData->use = 0;
         realtimeData->produce = 0;
@@ -216,38 +230,48 @@ bool EnergyAccounting::update(time_t now, uint64_t lastUpdatedMillis, uint8_t li
 
 void EnergyAccounting::calcDayCost() {
     time_t now = time(nullptr);
-    tmElements_t local, utc, lastUpdateUtc;
+    tmElements_t utc;
     if(tz == NULL) return;
-    breakTime(tz->toLocal(now), local);
     if(ps == NULL) return;
 
     if(ps->hasPrice()) {
-        breakTime(data.lastUpdated, lastUpdateUtc);
+        time_t midnight = localMidnightUtc(tz, now);
+        uint8_t hourOfDay = hoursSinceLocalMidnight(tz, now);
+
+        // costToday was saved at an hour rollover and covers the local hours
+        // before the one lastUpdated falls in. Both the day test and the hour
+        // must be local: comparing the UTC hour recounted one hour (two in
+        // summer) that costToday already held.
         uint8_t calcFromHour = 0;
-        if(lastUpdateUtc.Day != local.Day || lastUpdateUtc.Month != local.Month || lastUpdateUtc.Year != local.Year) {
+        if(data.lastUpdated < midnight || data.lastUpdated > now) {
             realtimeData->costDay = 0;
             realtimeData->incomeDay = 0;
             calcFromHour = 0;
         } else {
             realtimeData->costDay = data.costToday / 100.0;
             realtimeData->incomeDay = data.incomeToday / 100.0;
-            calcFromHour = lastUpdateUtc.Hour;
+            calcFromHour = hoursSinceLocalMidnight(tz, data.lastUpdated);
         }
         for(uint8_t i = calcFromHour; i < realtimeData->currentHour; i++) {
-            breakTime(now - ((local.Hour - i) * 3600), utc);
+            breakTime(midnight + (i * 3600), utc);
 
-            float priceIn = ps->getPriceForRelativeHour(PRICE_DIRECTION_IMPORT, i - local.Hour);
+            float priceIn = ps->getPriceForRelativeHour(PRICE_DIRECTION_IMPORT, i - hourOfDay);
             if(priceIn != PRICE_NO_VALUE) {
                 int16_t wh = ds->getHourImport(utc.Hour);
                 realtimeData->costDay += priceIn * (wh / 1000.0);
             }
 
-            float priceOut = ps->getPriceForRelativeHour(PRICE_DIRECTION_EXPORT, i - local.Hour);
+            float priceOut = ps->getPriceForRelativeHour(PRICE_DIRECTION_EXPORT, i - hourOfDay);
             if(priceOut != PRICE_NO_VALUE) {
                 int16_t wh = ds->getHourExport(utc.Hour);
                 realtimeData->incomeDay += priceOut * (wh / 1000.0);
             }
         }
+        // The hour in progress is not in the day plot yet. Its cost so far is in
+        // the hour accumulators, which survive a soft reboot when they belong to
+        // this hour (see the init block in update()).
+        realtimeData->costDay += realtimeData->costHour;
+        realtimeData->incomeDay += realtimeData->incomeHour;
         initPrice = true;
     }
 }
@@ -275,10 +299,10 @@ float EnergyAccounting::getUseToday() {
     float ret = 0.0;
     time_t now = time(nullptr);
     if(now < FirmwareVersion::BuildEpoch) return 0.0;
-    tmElements_t utc, local;
-    breakTime(tz->toLocal(now), local);
+    tmElements_t utc;
+    time_t midnight = localMidnightUtc(tz, now);
     for(uint8_t i = 0; i < realtimeData->currentHour; i++) {
-        breakTime(now - ((local.Hour - i) * 3600), utc);
+        breakTime(midnight + (i * 3600), utc);
         ret += ds->getHourImport(utc.Hour) / 1000.0;
     }
     return ret + getUseThisHour();
@@ -309,10 +333,10 @@ float EnergyAccounting::getProducedToday() {
     float ret = 0.0;
     time_t now = time(nullptr);
     if(now < FirmwareVersion::BuildEpoch) return 0.0;
-    tmElements_t utc, local;
-    breakTime(tz->toLocal(now), local);
+    tmElements_t utc;
+    time_t midnight = localMidnightUtc(tz, now);
     for(uint8_t i = 0; i < realtimeData->currentHour; i++) {
-        breakTime(now - ((local.Hour - i) * 3600), utc);
+        breakTime(midnight + (i * 3600), utc);
         ret += ds->getHourExport(utc.Hour) / 1000.0;
     }
     return ret + getProducedThisHour();
@@ -386,32 +410,37 @@ uint8_t EnergyAccounting::getCurrentThreshold() {
 float EnergyAccounting::getMonthMax() {
     if(config == NULL)
         return 0.0;
-    uint8_t count = 0;
-    uint32_t maxHour = 0.0;
-    bool included[5] = { false, false, false, false, false };
+    return capacityMonthMax(data.peaks, config->hours) / 100.0;
+}
 
-    for(uint8_t x = 0;x < min((uint8_t) 5, config->hours); x++) {
-        uint8_t maxIdx = 0;
-        uint16_t maxVal = 0;
-        for(uint8_t i = 0; i < 5; i++) {
-            if(included[i]) continue;
-            if(data.peaks[i].day == 0) continue;
-            if(data.peaks[i].value > maxVal) {
-                maxVal = data.peaks[i].value;
-                maxIdx = i;
-            }
-        }
-        if(maxVal > 0) {
-            included[maxIdx] = true;
-            count++;
-        }
-    }
+uint16_t EnergyAccounting::getSecondsLeftThisHour() {
+    time_t now = time(nullptr);
+    if(tz != NULL) now = tz->toLocal(now);
+    return 3600 - (now % 3600);
+}
 
-    for(uint8_t i = 0; i < 5; i++) {
-        if(!included[i]) continue;
-        maxHour += data.peaks[i].value;
-    }
-    return maxHour > 0 ? maxHour / count / 100.0 : 0.0;
+float EnergyAccounting::getProjectedThisHour() {
+    return getUseThisHour() + (lastImportPower / 1000.0) * (getSecondsLeftThisHour() / 3600.0);
+}
+
+float EnergyAccounting::getBudgetThisHour() {
+    if(config == NULL)
+        return 0.0;
+    // Same index clamp as getCurrentThreshold(), without its truncation to 8 bits
+    uint8_t idx = realtimeData->currentThresholdIdx < 10 ? realtimeData->currentThresholdIdx : 9;
+    return capacityHourBudget(data.peaks, config->hours, realtimeData->currentDay, config->thresholds[idx]) / 100.0;
+}
+
+float EnergyAccounting::getHeadroom() {
+    return capacityHeadroom(getBudgetThisHour(), getUseThisHour(), lastImportPower / 1000.0, getSecondsLeftThisHour(), maxPower / 1000.0);
+}
+
+void EnergyAccounting::setMaxPower(uint32_t watts) {
+    maxPower = watts;
+}
+
+uint8_t EnergyAccounting::getCapacityStatus() {
+    return capacityStatus(getBudgetThisHour(), getProjectedThisHour());
 }
 
 EnergyAccountingPeak EnergyAccounting::getPeak(uint8_t num) {
@@ -518,33 +547,7 @@ void EnergyAccounting::setData(EnergyAccountingData& data) {
 }
 
 bool EnergyAccounting::updateMax(uint16_t val, uint8_t day, uint8_t hour) {
-    for(uint8_t i = 0; i < 5; i++) {
-        if(data.peaks[i].day == day || data.peaks[i].day == 0) {
-            if(val > data.peaks[i].value) {
-                data.peaks[i].day = day;
-                data.peaks[i].hour = hour;
-                data.peaks[i].value = val;
-                return true;
-            }
-            return false;
-        }
-    }
-    uint16_t test = val;
-    uint8_t idx = 255;
-    for(uint8_t i = 0; i < 5; i++) {
-        if(val > data.peaks[i].value) {
-            if(test > data.peaks[i].value) {
-                test = data.peaks[i].value;
-                idx = i;
-            }
-        }
-    }
-    if(idx < 5) {
-        data.peaks[idx].value = val;
-        data.peaks[idx].day = day;
-        return true;
-    }
-    return false;
+    return capacityUpdatePeaks(data.peaks, val, day, hour);
 }
 
 void EnergyAccounting::setCurrency(String currency) {

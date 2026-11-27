@@ -211,6 +211,16 @@ bool RawMqttHandler::publishRealtime(EnergyAccounting* ea) {
     mqtt.loop();
     mqtt.publish(topic + "/realtime/import/monthmax", String(ea->getMonthMax(), 3), true, 0);
     mqtt.loop();
+    mqtt.publish(topic + "/realtime/capacity/left", String(ea->getSecondsLeftThisHour(), 10));
+    mqtt.loop();
+    mqtt.publish(topic + "/realtime/capacity/projected", String(ea->getProjectedThisHour(), 3));
+    mqtt.loop();
+    mqtt.publish(topic + "/realtime/capacity/budget", String(ea->getBudgetThisHour(), 2));
+    mqtt.loop();
+    mqtt.publish(topic + "/realtime/capacity/headroom", String(ea->getHeadroom(), 2));
+    mqtt.loop();
+    mqtt.publish(topic + "/realtime/capacity/status", capacityStatusName(ea->getCapacityStatus()));
+    mqtt.loop();
     mqtt.publish(topic + "/realtime/export/hour", String(ea->getProducedThisHour(), 3));
     mqtt.loop();
     mqtt.publish(topic + "/realtime/export/day", String(ea->getProducedToday(), 2));
@@ -235,7 +245,7 @@ bool RawMqttHandler::publishTemperatures(AmsConfiguration* config, HwTools* hw) 
         TempSensorData* data = hw->getTempSensorData(i);
         if(data != NULL && data->lastValidRead > -85) {
             if(data->changed || full) {
-                mqtt.publish(topic + "/temperature/" + toHex(data->address), String(data->lastValidRead, 2));
+                mqtt.publish(topic + "/temperature/" + toHex(data->address, 8), String(data->lastValidRead, 2));
                 mqtt.loop();
                 data->changed = false;
             }
@@ -401,7 +411,8 @@ bool RawMqttHandler::publishSystem(HwTools* hw, PriceService* ps, EnergyAccounti
 }
 
 uint8_t RawMqttHandler::getFormat() {
-    return full ? 3 : 2;
+    // Raw payload formats are 1 (minimal) and 2 (full)
+    return full ? 2 : 1;
 }
 
 bool RawMqttHandler::publishRaw(uint8_t* raw, size_t length) {

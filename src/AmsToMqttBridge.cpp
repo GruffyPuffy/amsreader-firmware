@@ -81,6 +81,8 @@ ADC_MODE(ADC_VCC);
 
 #include "ConnectionHandler.h"
 #include "WiFiClientConnectionHandler.h"
+#include "NetworkWatchdog.h"
+#include "GatewayPing.h"
 #include "WiFiAccessPointConnectionHandler.h"
 #include "EthernetConnectionHandler.h"
 #include "PriceService.h"
@@ -152,6 +154,8 @@ __NOINIT_ATTR ResetDataContainer rdc;
 ResetDataContainer rdc;
 #endif
 AmsWebServer ws(commonBuffer, &Debug, &hw, &rdc);
+NetworkWatchdog networkWatchdog(&rdc);
+GatewayPing gatewayPing;
 
 bool mqttEnabled = false;
 AmsMqttHandler* mqttHandler = NULL;
@@ -328,6 +332,7 @@ unsigned long handleMqtt();
 unsigned long handleWebserver();
 void handleSmartConfig();
 void handleMeterConfig();
+void handleNetworkWatchdog();
 
 uint8_t pulses = 0;
 void onPulse();
@@ -452,7 +457,7 @@ void setup() {
 	hw.ledOff(LED_GREEN);
 	hw.ledOff(LED_BLUE);
 
-	if(gpioConfig.apPin >= 0) {
+	if(gpioConfig.apPin != 0xFF) {
 		pinMode(gpioConfig.apPin, INPUT_PULLUP);
 
 		if(!hw.ledOn(LED_GREEN)) {
@@ -575,10 +580,9 @@ void setup() {
 	resetBootCycleCounter(deepSleep);
 	#endif
 
-	if(rdc.magic != 0x4a) {
-		rdc.last_cause = 0;
-		rdc.cause = 0;
-		rdc.magic = 0x4a;
+	if(rdc.magic != 0x4b) { // Bump when ResetDataContainer changes, as it survives reboots
+		memset(&rdc, 0, sizeof(rdc));
+		rdc.magic = 0x4b;
 	} else {
 		rdc.last_cause = rdc.cause;
 		rdc.cause = 0;
@@ -615,6 +619,7 @@ void setup() {
 	if(config.getUpgradeInformation(upinfo)) {
 		updater.setUpgradeInformation(upinfo);
 	}
+	updater.setFirmwareChannel(sysConfig.firmwareChannel);
 	yield();
 
 	bool hasFs = false;
@@ -892,6 +897,7 @@ void loop() {
 				debugW_P(PSTR("Used %dms to handle language update"), end-start);
 			}
 		}
+		handleNetworkWatchdog();
 	} else {
 		handleSmartConfig();
 		if(dnsServer != NULL) {
@@ -956,6 +962,7 @@ void handleUpdater() {
 		UpgradeInformation upinfo;
 		updater.getUpgradeInformation(upinfo);
 		config.setUpgradeInformation(upinfo);
+		config.save();
 		updater.ackUpgradeInformationChanged();
 		if(mqttHandler != NULL)
 			mqttHandler->publishFirmware();
@@ -966,8 +973,9 @@ void handleUpdater() {
 
 		if(upinfo.errorCode == AMS_UPDATE_ERR_SUCCESS_SIGNAL) {
 			debugW_P(PSTR("Rebooting to firmware version %s"), upinfo.toVersion);
-			upinfo.errorCode == AMS_UPDATE_ERR_SUCCESS_CONFIRMED;
+			upinfo.errorCode = AMS_UPDATE_ERR_SUCCESS_CONFIRMED;
 			config.setUpgradeInformation(upinfo);
+			config.save();
 			rdc.cause = REBOOT_CAUSE_FIRMWARE_UPDATE;
 			delay(250);
 			ESP.restart();
@@ -985,7 +993,7 @@ void handleNtp() {
 		if(config.getNtpConfig(ntp)) {
 			tz = resolveTimezone(ntp.timezone);
 			if(ntp.enable && strlen(ntp.server) > 0) {
-				strcpy(ntpServerName, ntp.server);
+				strlcpy(ntpServerName, ntp.server, sizeof(ntpServerName));
 			} else if(ntp.enable) {
 				strcpy(ntpServerName, "pool.ntp.org");
 			} else {
@@ -1170,14 +1178,67 @@ unsigned long handleWebserver() {
 	return end-start;
 }
 
+void handleNetworkWatchdog() {
+	if(ch == NULL || ch->getMode() != NETWORK_MODE_WIFI_CLIENT || updater.getProgress() > 0) {
+		return;
+	}
+	uint64_t now = millis64();
+
+	bool replied;
+	if(gatewayPing.finished(replied)) {
+		bool wasArmed = networkWatchdog.isArmed();
+		uint8_t failedBefore = networkWatchdog.getFailedProbes();
+		networkWatchdog.probeFinished(now, replied);
+		if(replied && !wasArmed) {
+			debugI_P(PSTR("Gateway answers ping, network watchdog is active"));
+		} else if(replied && failedBefore > 0) {
+			debugI_P(PSTR("Gateway answers ping again"));
+		} else if(!replied && wasArmed) {
+			debugW_P(PSTR("Gateway did not answer ping (%d in a row)"), networkWatchdog.getFailedProbes());
+			if(networkWatchdog.getFailedProbes() == 1 && ch->isConnected()) {
+				// Remember where we were when it went quiet, for later diagnostics
+				uint8_t* bssid = WiFi.BSSID();
+				if(bssid != NULL) memcpy(rdc.wdBssid, bssid, 6);
+				rdc.wdChannel = WiFi.channel();
+				rdc.wdRssi = WiFi.RSSI();
+			}
+		}
+	}
+
+	if(networkConnected && networkWatchdog.isProbeDue(now)) {
+		networkWatchdog.probeStarted(now);
+		IPAddress gateway = ch->getGateway();
+		if((uint32_t) gateway != 0) {
+			gatewayPing.start(gateway);
+		}
+	}
+
+	switch(networkWatchdog.check(now)) {
+		case NETWORK_WATCHDOG_ACTION_RESTART_WIFI:
+			debugW_P(PSTR("Gateway has not answered for a while, restarting WiFi"));
+			#if defined(ESP32)
+			((WiFiClientConnectionHandler*) ch)->allow11b(); // More robust on a marginal link
+			#endif
+			ch->disconnect(RECONNECT_TIMEOUT);
+			break;
+		case NETWORK_WATCHDOG_ACTION_REBOOT:
+			debugE_P(PSTR("Gateway has not answered for an hour, rebooting"));
+			ds.save();
+			rdc.cause = REBOOT_CAUSE_NETWORK_UNREACHABLE;
+			delay(250);
+			ESP.restart();
+			break;
+	}
+}
+
 void handleSmartConfig() {
 	if(WiFi.smartConfigDone()) {
 		debugI_P(PSTR("Smart config DONE!"));
 
 		NetworkConfig network;
 		config.getNetworkConfig(network);
-		strcpy(network.ssid, WiFi.SSID().c_str());
-		strcpy(network.psk, WiFi.psk().c_str());
+		strlcpy(network.ssid, WiFi.SSID().c_str(), sizeof(network.ssid));
+		strlcpy(network.psk, WiFi.psk().c_str(), sizeof(network.psk));
 		network.mode = 1;
 		network.mdns = true;
 		config.setNetworkConfig(network);
@@ -1267,6 +1328,7 @@ void handleMeterConfig() {
 			debugE_P(PSTR("Unknown meter source selected: %d"), meterConfig.source);
 		}
 		ws.setMeterConfig(meterConfig.distributionSystem, meterConfig.mainFuse, meterConfig.productionCapacity);
+		ea.setMaxPower(0); // Recalculated from the new fuse on the next frame
 		if(mc != NULL && 
 			#if defined(AMS_REMOTE_DEBUG)
 			Debug.isActive(RemoteDebug::DEBUG)
@@ -1833,6 +1895,8 @@ bool readHanPort() {
 		}
 		delete data;
 	}
+	// After the data has been handled, not while the frame was read and decoded
+	mc->publishDebugFrames();
 	yield();
 	return true;
 }
@@ -1841,12 +1905,12 @@ void handleDataSuccess(AmsData* data) {
 	if(!setupMode && !hw.ledFlash(LED_GREEN, 1))
 		hw.ledFlash(LED_INTERNAL, 1);
 
-	// Some meters repeat the previous whole hour's accumulated registers at the
-	// next whole hour (#1119). Decide that once, here, so the MQTT handlers and
-	// the data storage below all see the same verdict on this packet.
+	// Some meters publish a stale accumulated register at the whole hour
+	// (#1119). Decide that once, here, so the MQTT handlers and the data
+	// storage below all see the same verdict on this packet.
 	data->setCounterStale(meterState.isStaleCounter(*data));
 	if(data->isCounterStale()) {
-		debugW_P(PSTR("Meter repeated the previous hour's accumulated values"));
+		debugW_P(PSTR("Meter energy register did not advance although power was measured"));
 	}
 
 	if(mqttHandler != NULL && checkVoltageIfNeeded(0.2)) {
@@ -1960,6 +2024,10 @@ void handleDataSuccess(AmsData* data) {
 		debugD_P(PSTR("NOT Ready to update (internal clock %02d:%02d:%02d UTC, meter clock: %02d:%02d:%02d, list type %d, est: %d)"), tm.Hour, tm.Minute, tm.Second, mtm.Hour, mtm.Minute, mtm.Second, data->getListType(), wasCounterEstimated);
 	}
 
+	// Phases are only known from list 2 on, as for the dashboard's max power
+	if(meterState.getListType() > 1 && meterConfig.mainFuse > 0 && meterConfig.distributionSystem > 0) {
+		ea.setMaxPower(fuseCapacityW(meterConfig.distributionSystem, meterConfig.mainFuse, meterState.isThreePhase(), meterState.isTwoPhase()));
+	}
 	if(ea.update(dataUpdateTime, data->getLastUpdateMillis(), data->getListType(), data->getActiveImportPower(), data->getActiveExportPower())) {
 		debugI_P(PSTR("Saving energy accounting"));
 		if(!ea.save()) {
@@ -2078,7 +2146,7 @@ void MQTT_connect() {
 				case 3: {
 					DomoticzConfig domo;
 					config.getDomoticzConfig(domo);
-					DomoticzMqttHandler* dmh = (DomoticzMqttHandler*) &mqttHandler;
+					DomoticzMqttHandler* dmh = (DomoticzMqttHandler*) mqttHandler;
 					dmh->setDomoticzConfig(domo);
 					break;
 				}
@@ -2087,7 +2155,7 @@ void MQTT_connect() {
 					config.getHomeAssistantConfig(haconf);
 					NetworkConfig network;
 					config.getNetworkConfig(network);
-					HomeAssistantMqttHandler* hamh = (HomeAssistantMqttHandler*) &mqttHandler;
+					HomeAssistantMqttHandler* hamh = (HomeAssistantMqttHandler*) mqttHandler;
 					hamh->setHomeAssistantConfig(haconf, network.hostname);
 					break;
 				}
@@ -2205,7 +2273,8 @@ void configFileParse() {
 	size_t size;
 	char* buf = (char*) commonBuffer;
 	memset(buf, 0, BUF_SIZE_COMMON);
-	while((size = file.readBytesUntil('\n', buf, BUF_SIZE_COMMON)) > 0) {
+	while((size = file.readBytesUntil('\n', buf, BUF_SIZE_COMMON - 1)) > 0) {
+		buf[size] = '\0';
 		for(uint16_t i = 0; i < size; i++) {
 			if(buf[i] < 32 || buf[i] > 126) {
 				memset(buf+i, 0, size-i);
@@ -2224,28 +2293,28 @@ void configFileParse() {
 			network.mode = String(buf+8).toInt();
 		} else if(strncmp_P(buf, PSTR("ssid "), 5) == 0) {
 			if(!lNetwork) { config.getNetworkConfig(network); lNetwork = true; };
-			strcpy(network.ssid, buf+5);
+			strlcpy(network.ssid, buf+5, sizeof(network.ssid));
 		} else if(strncmp_P(buf, PSTR("psk "), 4) == 0) {
 			if(!lNetwork) { config.getNetworkConfig(network); lNetwork = true; };
-			strcpy(network.psk, buf+4);
+			strlcpy(network.psk, buf+4, sizeof(network.psk));
 		} else if(strncmp_P(buf, PSTR("ip "), 3) == 0) {
 			if(!lNetwork) { config.getNetworkConfig(network); lNetwork = true; };
-			strcpy(network.ip, buf+3);
+			strlcpy(network.ip, buf+3, sizeof(network.ip));
 		} else if(strncmp_P(buf, PSTR("gateway "), 8) == 0) {
 			if(!lNetwork) { config.getNetworkConfig(network); lNetwork = true; };
-			strcpy(network.gateway, buf+8);
+			strlcpy(network.gateway, buf+8, sizeof(network.gateway));
 		} else if(strncmp_P(buf, PSTR("subnet "), 7) == 0) {
 			if(!lNetwork) { config.getNetworkConfig(network); lNetwork = true; };
-			strcpy(network.subnet, buf+7);
+			strlcpy(network.subnet, buf+7, sizeof(network.subnet));
 		} else if(strncmp_P(buf, PSTR("dns1 "), 5) == 0) {
 			if(!lNetwork) { config.getNetworkConfig(network); lNetwork = true; };
-			strcpy(network.dns1, buf+5);
+			strlcpy(network.dns1, buf+5, sizeof(network.dns1));
 		} else if(strncmp_P(buf, PSTR("dns2 "), 5) == 0) {
 			if(!lNetwork) { config.getNetworkConfig(network); lNetwork = true; };
-			strcpy(network.dns2, buf+5);
+			strlcpy(network.dns2, buf+5, sizeof(network.dns2));
 		} else if(strncmp_P(buf, PSTR("hostname "), 9) == 0) {
 			if(!lNetwork) { config.getNetworkConfig(network); lNetwork = true; };
-			strcpy(network.hostname, buf+9);
+			strlcpy(network.hostname, buf+9, sizeof(network.hostname));
 		} else if(strncmp_P(buf, PSTR("use11b "), 7) == 0) {
 			if(!lNetwork) { config.getNetworkConfig(network); lNetwork = true; };
 			network.use11b = String(buf+7).toInt() == 1;
@@ -2254,25 +2323,25 @@ void configFileParse() {
 			network.mdns = String(buf+5).toInt() == 1;;
 		} else if(strncmp_P(buf, PSTR("mqttHost "), 9) == 0) {
 			if(!lMqtt) { config.getMqttConfig(mqtt); lMqtt = true; };
-			strcpy(mqtt.host, buf+9);
+			strlcpy(mqtt.host, buf+9, sizeof(mqtt.host));
 		} else if(strncmp_P(buf, PSTR("mqttPort "), 9) == 0) {
 			if(!lMqtt) { config.getMqttConfig(mqtt); lMqtt = true; };
 			mqtt.port = String(buf+9).toInt();
 		} else if(strncmp_P(buf, PSTR("mqttClientId "), 13) == 0) {
 			if(!lMqtt) { config.getMqttConfig(mqtt); lMqtt = true; };
-			strcpy(mqtt.clientId, buf+13);
+			strlcpy(mqtt.clientId, buf+13, sizeof(mqtt.clientId));
 		} else if(strncmp_P(buf, PSTR("mqttPublishTopic "), 17) == 0) {
 			if(!lMqtt) { config.getMqttConfig(mqtt); lMqtt = true; };
-			strcpy(mqtt.publishTopic, buf+17);
+			strlcpy(mqtt.publishTopic, buf+17, sizeof(mqtt.publishTopic));
 		} else if(strncmp_P(buf, PSTR("mqttSubscribeTopic "), 19) == 0) {
 			if(!lMqtt) { config.getMqttConfig(mqtt); lMqtt = true; };
-			strcpy(mqtt.subscribeTopic, buf+19);
+			strlcpy(mqtt.subscribeTopic, buf+19, sizeof(mqtt.subscribeTopic));
 		} else if(strncmp_P(buf, PSTR("mqttUsername "), 13) == 0) {
 			if(!lMqtt) { config.getMqttConfig(mqtt); lMqtt = true; };
-			strcpy(mqtt.username, buf+13);
+			strlcpy(mqtt.username, buf+13, sizeof(mqtt.username));
 		} else if(strncmp_P(buf, PSTR("mqttPassword "), 13) == 0) {
 			if(!lMqtt) { config.getMqttConfig(mqtt); lMqtt = true; };
-			strcpy(mqtt.password, buf+13);
+			strlcpy(mqtt.password, buf+13, sizeof(mqtt.password));
 		} else if(strncmp_P(buf, PSTR("mqttPayloadFormat "), 18) == 0) {
 			if(!lMqtt) { config.getMqttConfig(mqtt); lMqtt = true; };
 			mqtt.payloadFormat = String(buf+18).toInt();
@@ -2293,10 +2362,10 @@ void configFileParse() {
 			web.security = String(buf+12).toInt();
 		} else if(strncmp_P(buf, PSTR("webUsername "), 12) == 0) {
 			if(!lWeb) { config.getWebConfig(web); lWeb = true; };
-			strcpy(web.username, buf+12);
+			strlcpy(web.username, buf+12, sizeof(web.username));
 		} else if(strncmp_P(buf, PSTR("webPassword "), 12) == 0) {
 			if(!lWeb) { config.getWebConfig(web); lWeb = true; };
-			strcpy(web.password, buf+12);
+			strlcpy(web.password, buf+12, sizeof(web.password));
 		} else if(strncmp_P(buf, PSTR("meterBaud "), 10) == 0) {
 			if(!lMeter) { config.getMeterConfig(meter); lMeter = true; };
 			meter.baud = String(buf+10).toInt();
@@ -2322,10 +2391,14 @@ void configFileParse() {
 			meter.productionCapacity = String(buf+24).toInt();
 		} else if(strncmp_P(buf, PSTR("meterEncryptionKey "), 19) == 0) {
 			if(!lMeter) { config.getMeterConfig(meter); lMeter = true; };
-			fromHex(meter.encryptionKey, String(buf+19), 16);
+			if(size == 19 + sizeof(meter.encryptionKey) * 2) {
+				fromHex(meter.encryptionKey, buf+19, sizeof(meter.encryptionKey));
+			}
 		} else if(strncmp_P(buf, PSTR("meterAuthenticationKey "), 23) == 0) {
 			if(!lMeter) { config.getMeterConfig(meter); lMeter = true; };
-			fromHex(meter.authenticationKey, String(buf+23), 16);
+			if(size == 23 + sizeof(meter.authenticationKey) * 2) {
+				fromHex(meter.authenticationKey, buf+23, sizeof(meter.authenticationKey));
+			}
 		} else if(strncmp_P(buf, PSTR("meterWattageMultiplier "), 23) == 0) {
 			if(!lMeter) { config.getMeterConfig(meter); lMeter = true; };
 			meter.wattageMultiplier = lround(String(buf+23).toDouble() * 1000.0);
@@ -2406,13 +2479,13 @@ void configFileParse() {
 			domo.cl1idx = String(buf+15).toInt();
 		} else if(strncmp_P(buf, PSTR("homeAssistantDiscoveryPrefix "), 29) == 0) {
 			if(!lHa) { config.getHomeAssistantConfig(haconf); lHa = true; };
-			strcpy(haconf.discoveryPrefix, buf+29);
+			strlcpy(haconf.discoveryPrefix, buf+29, sizeof(haconf.discoveryPrefix));
 		} else if(strncmp_P(buf, PSTR("homeAssistantDiscoveryHostname "), 31) == 0) {
 			if(!lHa) { config.getHomeAssistantConfig(haconf); lHa = true; };
-			strcpy(haconf.discoveryHostname, buf+31);
+			strlcpy(haconf.discoveryHostname, buf+31, sizeof(haconf.discoveryHostname));
 		} else if(strncmp_P(buf, PSTR("homeAssistantDiscoveryNameTag "), 30) == 0) {
 			if(!lHa) { config.getHomeAssistantConfig(haconf); lHa = true; };
-			strcpy(haconf.discoveryNameTag, buf+30);
+			strlcpy(haconf.discoveryNameTag, buf+30, sizeof(haconf.discoveryNameTag));
 		} else if(strncmp_P(buf, PSTR("ntpEnable "), 10) == 0) {
 			if(!lNtp) { config.getNtpConfig(ntp); lNtp = true; };
 			ntp.enable = String(buf+10).toInt() == 1;
@@ -2421,31 +2494,31 @@ void configFileParse() {
 			ntp.dhcp = String(buf+8).toInt() == 1;
 		} else if(strncmp_P(buf, PSTR("ntpServer "), 10) == 0) {
 			if(!lNtp) { config.getNtpConfig(ntp); lNtp = true; };
-			strcpy(ntp.server, buf+10);
+			strlcpy(ntp.server, buf+10, sizeof(ntp.server));
 		} else if(strncmp_P(buf, PSTR("ntpTimezone "), 12) == 0) {
 			if(!lNtp) { config.getNtpConfig(ntp); lNtp = true; };
-			strcpy(ntp.timezone, buf+12);
+			strlcpy(ntp.timezone, buf+12, sizeof(ntp.timezone));
 		} else if(strncmp_P(buf, PSTR("entsoeToken "), 12) == 0) {
 			if(!lPrice) { config.getPriceServiceConfig(price); lPrice = true; };
-			strcpy(price.entsoeToken, buf+12);
+			strlcpy(price.entsoeToken, buf+12, sizeof(price.entsoeToken));
 		} else if(strncmp_P(buf, PSTR("entsoeArea "), 11) == 0) {
 			if(!lPrice) { config.getPriceServiceConfig(price); lPrice = true; };
-			strcpy(price.area, buf+11);
+			strlcpy(price.area, buf+11, sizeof(price.area));
 		} else if(strncmp_P(buf, PSTR("entsoeCurrency "), 15) == 0) {
 			if(!lPrice) { config.getPriceServiceConfig(price); lPrice = true; };
-			strcpy(price.currency, buf+15);
+			strlcpy(price.currency, buf+15, sizeof(price.currency));
 		} else if(strncmp_P(buf, PSTR("priceEnabled "), 13) == 0) {
 			if(!lPrice) { config.getPriceServiceConfig(price); lPrice = true; };
 			price.enabled = String(buf+13).toInt() == 1;
 		} else if(strncmp_P(buf, PSTR("priceEntsoeToken "), 17) == 0) {
 			if(!lPrice) { config.getPriceServiceConfig(price); lPrice = true; };
-			strcpy(price.entsoeToken, buf+17);
+			strlcpy(price.entsoeToken, buf+17, sizeof(price.entsoeToken));
 		} else if(strncmp_P(buf, PSTR("priceArea "), 10) == 0) {
 			if(!lPrice) { config.getPriceServiceConfig(price); lPrice = true; };
-			strcpy(price.area, buf+10);
+			strlcpy(price.area, buf+10, sizeof(price.area));
 		} else if(strncmp_P(buf, PSTR("priceCurrency "), 14) == 0) {
 			if(!lPrice) { config.getPriceServiceConfig(price); lPrice = true; };
-			strcpy(price.currency, buf+14);
+			strlcpy(price.currency, buf+14, sizeof(price.currency));
 		} else if(strncmp_P(buf, PSTR("priceModifier "), 14) == 0) {
 			if(ps == NULL) ps = new PriceService(&Debug);
 			PriceConfig pc;
@@ -2466,7 +2539,7 @@ void configFileParse() {
 				continue;
 			}
 			String name = line.substring(nameStart+1, nameEnd);
-			strcpy(pc.name, name.c_str());
+			strlcpy(pc.name, name.c_str(), sizeof(pc.name));
 			String rest = line.substring(nameEnd+1);
 
 			String direction = getSplit(rest, 0);
@@ -2566,13 +2639,13 @@ void configFileParse() {
 					if(i == 1) {
 						day.lastMeterReadTime = val;
 					} else if(i == 2) {
-						day.activeImport = day.version > 5 ? val * 1000 : val;
+						day.activeImport = llround(day.version > 5 ? val * 1000 : val);
 					} else if(i == 3) {
 						day.accuracy = val;
 					} else if(i > 3 && i < 28) {
 						day.hImport[i-4] = val / pow(10, day.accuracy);
 					} else if(i == 28) {
-						day.activeExport = day.version > 5 ? val * 1000 : val;
+						day.activeExport = llround(day.version > 5 ? val * 1000 : val);
 					} else if(i > 28 && i < 53) {
 						day.hExport[i-29] = val / pow(10, day.accuracy);
 					}
@@ -2607,13 +2680,13 @@ void configFileParse() {
 					if(i == 1) {
 						month.lastMeterReadTime = val;
 					} else if(i == 2) {
-						month.activeImport = month.version > 6 ? val * 1000 : val;
+						month.activeImport = llround(month.version > 6 ? val * 1000 : val);
 					} else if(i == 3) {
 						month.accuracy = val;
 					} else if(i > 3 && i < 35) {
 						month.dImport[i-4] = val / pow(10, month.accuracy);
 					} else if(i == 35) {
-						month.activeExport = month.version > 6 ? val * 1000 : val;
+						month.activeExport = llround(month.version > 6 ? val * 1000 : val);
 					} else if(i > 35 && i < 67) {
 						month.dExport[i-36] = val / pow(10, month.accuracy);
 					}
@@ -2649,17 +2722,17 @@ void configFileParse() {
 					} else if(i == 2) {
 						float val = String(pch).toFloat();
 						if(val > 0.0) {
-							ead.peaks[0] = { 1, 0, (uint16_t) (val*100) };
+							ead.peaks[0] = { 1, 0, (uint16_t) lround(val*100) };
 						}
 					} else if(i == 3) {
 						float val = String(pch).toFloat();
-						ead.costYesterday = val * 100;
+						ead.costYesterday = lround(val * 100);
 					} else if(i == 4) {
 						float val = String(pch).toFloat();
-						ead.costThisMonth = val * 100;
+						ead.costThisMonth = lround(val * 100);
 					} else if(i == 5) {
 						float val = String(pch).toFloat();
-						ead.costLastMonth = val * 100;
+						ead.costLastMonth = lround(val * 100);
 					} else if(i >= 6 && i < 18) {
 						{			
 							long val = String(pch).toInt();
@@ -2669,7 +2742,7 @@ void configFileParse() {
 						i++;
 						{
 							float val = String(pch).toFloat();
-							ead.peaks[peak].value = val * 100;
+							ead.peaks[peak].value = lround(val * 100);
 						}
 						peak++;
 					}
@@ -2679,22 +2752,22 @@ void configFileParse() {
 						ead.month = val;
 					} else if(i == 2) {
 						float val = String(pch).toFloat();
-						ead.costYesterday = val * 100;
+						ead.costYesterday = lround(val * 100);
 					} else if(i == 3) {
 						float val = String(pch).toFloat();
-						ead.costThisMonth = val * 100;
+						ead.costThisMonth = lround(val * 100);
 					} else if(i == 4) {
 						float val = String(pch).toFloat();
-						ead.costLastMonth = val * 100;
+						ead.costLastMonth = lround(val * 100);
 					} else if(i == 5) {
 						float val = String(pch).toFloat();
-						ead.incomeYesterday= val * 100;
+						ead.incomeYesterday= lround(val * 100);
 					} else if(i == 6) {
 						float val = String(pch).toFloat();
-						ead.incomeThisMonth = val * 100;
+						ead.incomeThisMonth = lround(val * 100);
 					} else if(i == 7) {
 						float val = String(pch).toFloat();
-						ead.incomeLastMonth = val * 100;
+						ead.incomeLastMonth = lround(val * 100);
 					} else if(i >= 8 && i < 18) {
 						{			
 							long val = String(pch).toInt();
@@ -2704,15 +2777,15 @@ void configFileParse() {
 						i++;
 						{
 							float val = String(pch).toFloat();
-							ead.peaks[peak].value = val * 100;
+							ead.peaks[peak].value = lround(val * 100);
 						}
 						peak++;
 					} else if(i == 18) {
 						float val = String(pch).toFloat();
-						totalImport = val * 1000;
+						totalImport = llround(val * 1000);
 					} else if(i == 19) {
 						float val = String(pch).toFloat();
-						totalExport = val * 1000;
+						totalExport = llround(val * 1000);
 					}
 				} else {
 					if(i == 1) {
@@ -2720,22 +2793,22 @@ void configFileParse() {
 						ead.month = val;
 					} else if(i == 2) {
 						float val = String(pch).toFloat();
-						ead.costYesterday = val * 100;
+						ead.costYesterday = lround(val * 100);
 					} else if(i == 3) {
 						float val = String(pch).toFloat();
-						ead.costThisMonth = val * 100;
+						ead.costThisMonth = lround(val * 100);
 					} else if(i == 4) {
 						float val = String(pch).toFloat();
-						ead.costLastMonth = val * 100;
+						ead.costLastMonth = lround(val * 100);
 					} else if(i == 5) {
 						float val = String(pch).toFloat();
-						ead.incomeYesterday= val * 100;
+						ead.incomeYesterday= lround(val * 100);
 					} else if(i == 6) {
 						float val = String(pch).toFloat();
-						ead.incomeThisMonth = val * 100;
+						ead.incomeThisMonth = lround(val * 100);
 					} else if(i == 7) {
 						float val = String(pch).toFloat();
-						ead.incomeLastMonth = val * 100;
+						ead.incomeLastMonth = lround(val * 100);
 					} else if(i >= 8 && i < 23) {
 						{			
 							long val = String(pch).toInt();
@@ -2751,15 +2824,15 @@ void configFileParse() {
 						i++;
 						{
 							float val = String(pch).toFloat();
-							ead.peaks[peak].value = val * 100;
+							ead.peaks[peak].value = lround(val * 100);
 						}
 						peak++;
-					} else if(i == 18) {
+					} else if(i == 23) {
 						float val = String(pch).toFloat();
-						totalImport = val * 1000;
-					} else if(i == 19) {
+						totalImport = llround(val * 1000);
+					} else if(i == 24) {
 						float val = String(pch).toFloat();
-						totalExport = val * 1000;
+						totalExport = llround(val * 1000);
 					}
 				}
 				pch = strtok (NULL, " ");

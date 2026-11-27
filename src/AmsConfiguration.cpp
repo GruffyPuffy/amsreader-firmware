@@ -1034,7 +1034,15 @@ void AmsConfiguration::clear() {
 	EEPROM.put(CONFIG_SYSTEM_START, sys);
 
 	MeterConfig meter;
+	getMeterConfig(meter);
+	// The pins are dictated by the board type, which is kept, so keep them too
+	uint8_t rxPin = meter.rxPin;
+	uint8_t txPin = meter.txPin;
+	bool rxPinPullup = meter.rxPinPullup;
 	clearMeter(meter);
+	meter.rxPin = rxPin;
+	meter.txPin = txPin;
+	meter.rxPinPullup = rxPinPullup;
 	EEPROM.put(CONFIG_METER_START, meter);
 
 	NetworkConfig network;
@@ -1200,8 +1208,8 @@ bool AmsConfiguration::relocateConfig103() {
 	};
 
 	WebConfig web = {web103.security};
-	strcpy(web.username, web103.username);
-	strcpy(web.password, web103.password);
+	strlcpy(web.username, web103.username, sizeof(web.username));
+	strlcpy(web.password, web103.password, sizeof(web.password));
 	memset(web.context, 0, 37);
 
 	strcpy_P(ui.language, PSTR("en"));

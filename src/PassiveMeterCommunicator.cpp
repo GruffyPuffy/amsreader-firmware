@@ -6,17 +6,28 @@
 
 #include "PassiveMeterCommunicator.h"
 
+// Multiplier for the SoftwareSerial ISR edge buffer relative to the byte
+// buffer. 4 gives ~0.4 s of slack at 2400 baud 8E1 for 4 x 64 x 4 B = 1 kB
+// extra heap with the default 64 byte buffer. The library's own default is
+// (2 + data bits + parity), i.e. 11 for 8E1, but that costs 11 kB with a
+// 256 byte buffer, too much on ESP8266. Override with -D SWSERIAL_ISR_BUFFER_FACTOR=n.
+#ifndef SWSERIAL_ISR_BUFFER_FACTOR
+#define SWSERIAL_ISR_BUFFER_FACTOR 4
+#endif
+
 const uint32_t AUTO_BAUD_RATES[] = { 2400, 9600, 115200 };
 const uint8_t AUTO_BAUD_RATES_COUNT = sizeof(AUTO_BAUD_RATES) / sizeof(AUTO_BAUD_RATES[0]);
 #include "IEC6205675.h"
 #include "IEC6205621.h"
 #include "LNG.h"
 #include "LNG2.h"
+#include "LNG3.h"
 #include "hexutils.h"
 #include "Uptime.h"
 
 #if defined(ESP32)
 #include <driver/uart.h>
+#include <driver/gpio.h>
 #endif
 
 #if defined(AMS_REMOTE_DEBUG)
@@ -168,6 +179,7 @@ bool PassiveMeterCommunicator::loop() {
 			debugger->printf_P(PSTR("  payload:\n"));
 			debugPrint(hanBuffer, 0, len, debugger);
 		}
+		publishDebugFrames();
 		len = 0;
 		return false;
 	}
@@ -178,9 +190,7 @@ bool PassiveMeterCommunicator::loop() {
         lastError = pos;
 		printHanReadError(pos);
 		len += hanSerial->readBytes(hanBuffer+len, hanBufferSize-len);
-        if(mqttDebug != NULL) {
-            mqttDebug->publishRaw(hanBuffer, len);
-        }
+        queueDebugFrame(hanBuffer, len);
 		#if defined(AMS_REMOTE_DEBUG)
 		if (debugger->isActive(RemoteDebug::VERBOSE))
 		#endif
@@ -189,6 +199,7 @@ bool PassiveMeterCommunicator::loop() {
 			debugPrint(hanBuffer, 0, len, debugger);
 		}
 		while(hanSerial->available()) hanSerial->read(); // Make sure it is all empty, in case we overflowed buffer above
+		publishDebugFrames();
 		len = 0;
 		return false;
 	}
@@ -207,6 +218,7 @@ bool PassiveMeterCommunicator::loop() {
 			debugger->printf_P(PSTR("  payload:\n"));
 			debugPrint(hanBuffer, 0, len, debugger);
 		}
+		publishDebugFrames();
 		len = 0;
 		return false;
 	}
@@ -233,9 +245,7 @@ AmsData* PassiveMeterCommunicator::getData(AmsData& meterState) {
 	char* payload = ((char *) (hanBuffer)) + pos;
 	if(maxDetectedPayloadSize < pos) maxDetectedPayloadSize = pos;
 	if(ctx.type == DATA_TAG_DLMS) {
-        if(mqttDebug != NULL) {
-            mqttDebug->publishRaw((uint8_t*) payload, ctx.length);
-        }
+        queueDebugFrame((uint8_t*) payload, ctx.length);
 
 		#if defined(AMS_REMOTE_DEBUG)
 		if (debugger->isActive(RemoteDebug::VERBOSE))
@@ -271,6 +281,17 @@ AmsData* PassiveMeterCommunicator::getData(AmsData& meterState) {
 			#endif
 			debugger->printf_P(PSTR("LNG2\n"));
 			LNG2 lngData = LNG2(meterState, payload, meterState.getMeterType(), &meterConfig, ctx);
+			if(lngData.getListType() >= 1) {
+				data = new AmsData();
+				data->apply(meterState);
+				data->apply(lngData);
+			}
+		} else if(LNG3::matches(payload, ctx.length)) {
+			#if defined(AMS_REMOTE_DEBUG)
+			if (debugger->isActive(RemoteDebug::VERBOSE))
+			#endif
+			debugger->printf_P(PSTR("LNG3\n"));
+			LNG3 lngData = LNG3(meterState, payload, meterState.getMeterType(), &meterConfig, ctx);
 			if(lngData.getListType() >= 1) {
 				data = new AmsData();
 				data->apply(meterState);
@@ -427,18 +448,14 @@ int16_t PassiveMeterCommunicator::unwrapData(uint8_t *buf, DataParserContext &co
 				if (debugger->isActive(RemoteDebug::VERBOSE))
 				#endif
 				debugger->printf_P(PSTR("HDLC frame:\n"));
-                if(mqttDebug != NULL) {
-                    mqttDebug->publishRaw(buf, curLen);
-                }
+                queueDebugFrame(buf, curLen);
                 break;
             case DATA_TAG_MBUS:
                 #if defined(AMS_REMOTE_DEBUG)
 				if (debugger->isActive(RemoteDebug::VERBOSE))
 				#endif
 				debugger->printf_P(PSTR("MBUS frame:\n"));
-                if(mqttDebug != NULL) {
-                    mqttDebug->publishRaw(buf, curLen);
-                }
+                queueDebugFrame(buf, curLen);
                 break;
             case DATA_TAG_GBT:
                 #if defined(AMS_REMOTE_DEBUG)
@@ -469,9 +486,7 @@ int16_t PassiveMeterCommunicator::unwrapData(uint8_t *buf, DataParserContext &co
 				if (debugger->isActive(RemoteDebug::VERBOSE))
 				#endif
 				debugger->printf_P(PSTR("DSMR frame:\n"));
-                if(mqttDebug != NULL) {
-                    mqttDebug->publishRaw(buf, curLen);
-                }
+                queueDebugFrame(buf, curLen);
                 break;
 			case DATA_TAG_SNRM:
                 #if defined(AMS_REMOTE_DEBUG)
@@ -528,6 +543,42 @@ int16_t PassiveMeterCommunicator::unwrapData(uint8_t *buf, DataParserContext &co
 	#endif
 	debugger->printf_P(PSTR("Got to end of unwrap method...\n"));
 	return DATA_PARSE_UNKNOWN_DATA;
+}
+
+void PassiveMeterCommunicator::setMqttHandlerForDebugging(AmsMqttHandler* mqttHandler) {
+	MeterCommunicator::setMqttHandlerForDebugging(mqttHandler);
+	if(mqttHandler == NULL && debugFrames != NULL) {
+		free(debugFrames);
+		debugFrames = NULL;
+		debugFramesLen = 0;
+	}
+}
+
+void PassiveMeterCommunicator::queueDebugFrame(uint8_t* buf, uint16_t length) {
+	if(mqttDebug == NULL || length == 0 || hanBufferSize == 0) return;
+	// Room for a whole frame and the application data unwrapped from it
+	uint32_t capacity = (uint32_t) hanBufferSize * 2;
+	if(debugFrames == NULL) {
+		debugFrames = (uint8_t*) malloc(capacity);
+		if(debugFrames == NULL) return;
+	}
+	if(debugFramesLen + 2 + (uint32_t) length > capacity) return; // Debug output only, drop rather than grow
+	debugFrames[debugFramesLen++] = length >> 8;
+	debugFrames[debugFramesLen++] = length & 0xFF;
+	memcpy(debugFrames + debugFramesLen, buf, length);
+	debugFramesLen += length;
+}
+
+void PassiveMeterCommunicator::publishDebugFrames() {
+	if(mqttDebug != NULL && debugFrames != NULL) {
+		uint16_t i = 0;
+		while(i + 2 <= debugFramesLen) {
+			uint16_t length = (debugFrames[i] << 8) | debugFrames[i+1];
+			mqttDebug->publishRaw(debugFrames + i + 2, length);
+			i += 2 + length;
+		}
+	}
+	debugFramesLen = 0;
 }
 
 void PassiveMeterCommunicator::printHanReadError(int pos) {
@@ -648,7 +699,12 @@ void PassiveMeterCommunicator::setupHanPort(uint32_t baud, uint8_t parityOrdinal
 		#endif
 	#endif
 
-	if(rxpin == 0 || meterConfig.rxPin == 0xFF) {
+	bool invalidPin = rxpin == 0 || meterConfig.rxPin == 0xFF;
+	#if defined(ESP32)
+		// A pin the SoC does not have would abort inside the UART driver
+		if(!invalidPin && (rxpin < 0 || !GPIO_IS_VALID_GPIO(rxpin))) invalidPin = true;
+	#endif
+	if(invalidPin) {
 		#if defined(AMS_REMOTE_DEBUG)
 		if (debugger->isActive(RemoteDebug::ERROR))
 		#endif
@@ -691,7 +747,11 @@ void PassiveMeterCommunicator::setupHanPort(uint32_t baud, uint8_t parityOrdinal
 
 		hwSerial->setRxBufferSize(64 * meterConfig.bufferSize);
 		#if defined(ESP32)
-			hwSerial->begin(baud, serialConfig, -1, -1, invert);
+			// The pins must be given to begin(), not left to uart_set_pin() below. With
+			// -1/-1 the core falls back to the default UART1 pins, GPIO 9 and 10, which
+			// are the SPI flash lines on ESP32. Muxing them away from the flash stops
+			// code fetch and panics the device before the pins can be corrected (#1270).
+			hwSerial->begin(baud, serialConfig, rxpin, txpin, invert);
 			uart_set_pin(uart_num, txpin, rxpin, -1, -1);
 		#else
 			hwSerial->begin(baud, serialConfig, SERIAL_FULL, 1, invert);
@@ -779,7 +839,12 @@ void PassiveMeterCommunicator::setupHanPort(uint32_t baud, uint8_t parityOrdinal
 			if (debugger->isActive(RemoteDebug::DEBUG))
 			#endif
 			debugger->printf_P(PSTR("Using serial buffer size %d\n"), 64 * bufferSize);
-			swSerial->begin(baud, serialConfig, rxpin, txpin, invert, meterConfig.bufferSize * 64, meterConfig.bufferSize * 64);
+			// The second capacity is the ISR edge buffer: one entry per bit
+			// transition, so up to (2 + data bits + parity) entries per byte.
+			// Sizing it equal to the byte buffer leaves room for only ~25 bytes
+			// of pending data at 8E1, which overflows as soon as loop() is held
+			// up for ~0.1 s at 2400 baud (web requests, MQTT publish, LittleFS).
+			swSerial->begin(baud, serialConfig, rxpin, txpin, invert, meterConfig.bufferSize * 64, meterConfig.bufferSize * 64 * SWSERIAL_ISR_BUFFER_FACTOR);
 			hanSerial = swSerial;
 			hwSerial = NULL;
 		#else
@@ -794,6 +859,11 @@ void PassiveMeterCommunicator::setupHanPort(uint32_t baud, uint8_t parityOrdinal
 	if(hanBuffer != NULL) {
 		free(hanBuffer);
 	}
+	if(debugFrames != NULL) {
+		free(debugFrames);
+		debugFrames = NULL;
+	}
+	debugFramesLen = 0;
 	hanBufferSize = max(64 * meterConfig.bufferSize * 3, 512);
 	hanBuffer = (uint8_t*) malloc(hanBufferSize);
 
