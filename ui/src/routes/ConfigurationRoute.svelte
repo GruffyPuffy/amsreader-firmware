@@ -911,11 +911,11 @@
                         Charger-to-meter phase mapping
                         <div class="grid grid-cols-3 gap-2">
                             {#each [0,1,2] as phase}
-                                <label>L{phase + 1}
-                                    <select name="gex{phase + 1}" bind:value={configuration.ge.x[phase]} class="in-s">
-                                        <option value={0}>Meter L1</option>
-                                        <option value={1}>Meter L2</option>
-                                        <option value={2}>Meter L3</option>
+                                <label>Charger L{phase + 1}
+                                    <select name="gex{phase + 1}" value={configuration.ge.x[phase]} on:change={(e) => configuration.ge.x[phase] = Number(e.currentTarget.value)} class="in-s">
+                                        <option value={0}>L1</option>
+                                        <option value={1}>L2</option>
+                                        <option value={2}>L3</option>
                                     </select>
                                 </label>
                             {/each}

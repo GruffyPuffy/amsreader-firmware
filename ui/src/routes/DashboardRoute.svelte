@@ -127,7 +127,7 @@
         </div>
     {/if}
     {#if sysinfo.goe}
-        <div class="col-span-full">
+        <div class="sm:col-span-2">
             <GoEChargerTile charger={sysinfo.goe} {translations}/>
         </div>
     {/if}

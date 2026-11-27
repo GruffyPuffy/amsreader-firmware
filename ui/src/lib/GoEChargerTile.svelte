@@ -60,7 +60,7 @@
             <span class="bd-on">{operatingState}</span>
         </div>
 
-        <div class="grid sm:grid-cols-2 xl:grid-cols-4 gap-x-6 gap-y-3">
+        <div class="grid grid-cols-2 gap-x-4 gap-y-3">
             <div>
                 <div class="text-xs text-gray-500">{translations.status?.goe?.allowed ?? "Allowed current"}</div>
                 <div class="text-xl"><strong>{charger.a || 0} A</strong></div>
@@ -105,7 +105,7 @@
         </div>
 
         {#if charger.wh > 0 || charger.pe}
-            <div class="mt-3 pt-2 border-t border-gray-300 dark:border-gray-600 flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-500">
+            <div class="mt-3 pt-2 border-t border-gray-300 dark:border-gray-600 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
                 {#if charger.wh > 0}
                     <span>{translations.status?.goe?.session_energy ?? "Since connected"}: <strong>{(charger.wh / 1000).toFixed(2)} kWh</strong></span>
                 {/if}
