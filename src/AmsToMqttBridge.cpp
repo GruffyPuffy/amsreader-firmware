@@ -34,6 +34,9 @@ ADC_MODE(ADC_VCC);
 #if defined(ZMART_CHARGE)
 #include "ZmartChargeCloudConnector.h"
 #endif
+#if defined(GOE_CHARGER)
+#include "GoECharger.h"
+#endif
 
 #define MAX_BOOT_CYCLES 8
 #define WDT_TIMEOUT 120
@@ -260,6 +263,9 @@ CloudConnector *cloud = NULL;
 #endif
 #if defined(ZMART_CHARGE)
 ZmartChargeCloudConnector *zcloud = NULL;
+#endif
+#if defined(GOE_CHARGER)
+GoECharger *goeCharger = NULL;
 #endif
 
 #if defined(ESP32)
@@ -863,6 +869,22 @@ void loop() {
 				}
 			}
 			#endif
+			#if defined(GOE_CHARGER)
+			if(config.isGoEChargerConfigChanged()) {
+				GoEChargerConfig goeConfig;
+				if(config.getGoEChargerConfig(goeConfig) && goeConfig.enabled) {
+					if(goeCharger == NULL) goeCharger = new GoECharger(&Debug);
+					goeCharger->configure(goeConfig);
+				} else if(goeCharger != NULL) {
+					goeCharger->release();
+					delete goeCharger;
+					goeCharger = NULL;
+				}
+				ws.setGoECharger(goeCharger);
+				config.ackGoEChargerConfig();
+			}
+			if(goeCharger != NULL) goeCharger->loop(meterState, meterConfig.mainFuse, &ea);
+			#endif
 			start = millis();
 			handleUiLanguage();
 			end = millis();
@@ -1430,6 +1452,9 @@ void handleAnnouncements(unsigned long now) {
 	#endif
 	#if defined(ZMART_CHARGE)
 	svc.zcloud = zcloud;
+	#endif
+	#if defined(GOE_CHARGER)
+	svc.goeCharger = goeCharger;
 	#endif
 	String services = AmsJsonGenerator::generateServicesJson(svc);
 	uint32_t sig = 2166136261u; // FNV-1a, just to detect change without keeping the string

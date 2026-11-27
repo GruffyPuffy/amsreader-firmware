@@ -11,8 +11,10 @@
     import TariffPeakChart from '../lib/TariffPeakChart.svelte';
     import RealtimePlot from '../lib/RealtimePlot.svelte';
     import PerPhasePlot from '../lib/PerPhasePlot.svelte';
-    import { dataStore, sysinfoStore, importPricesStore, exportPricesStore, dayPlotStore, monthPlotStore, temperaturesStore, tariffStore } from '../lib/DataStores.js';
+    import GoEChargerTile from '../lib/GoEChargerTile.svelte';
+    import { dataStore, sysinfoStore, importPricesStore, exportPricesStore, dayPlotStore, monthPlotStore, temperaturesStore, tariffStore, getSysinfo } from '../lib/DataStores.js';
     import { translationsStore } from '../lib/TranslationService.js';
+    import { onMount, onDestroy } from 'svelte';
 
     let data = {}
     let sysinfo = {}
@@ -33,6 +35,19 @@
     temperaturesStore.subscribe(v => temperatures = v);
     translationsStore.subscribe(v => translations = v);
     tariffStore.subscribe(v => tariffData = v);
+
+    let goERefresh;
+    onMount(() => {
+        // Refresh once when entering the dashboard so a charger enabled on the
+        // configuration page appears immediately.
+        getSysinfo();
+        goERefresh = setInterval(() => {
+            if(sysinfo?.goe) getSysinfo();
+        }, 10000);
+    });
+    onDestroy(() => {
+        if(goERefresh) clearInterval(goERefresh);
+    });
 
     let it,et,it1,it2,et1,et2,threePhase, l1e, l2e, l3e;
     $: {
@@ -109,6 +124,11 @@
                     l3i={Math.max(Math.abs(data.l3.i),0)}
                 />
             {/if}
+        </div>
+    {/if}
+    {#if sysinfo.goe}
+        <div class="col-span-full">
+            <GoEChargerTile charger={sysinfo.goe} {translations}/>
         </div>
     {/if}
     {#if uiVisibility(sysinfo.ui.h, data.l1 && (data.l1.p > 0.01 || data.l2.p > 0.01 || data.l3.p > 0.01 || data.l1.q > 0.01 || data.l2.q > 0.01 || data.l3.q > 0.01))}

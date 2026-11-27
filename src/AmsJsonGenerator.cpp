@@ -19,6 +19,9 @@
 #if defined(ZMART_CHARGE)
 #include "cloud/ZmartChargeCloudConnector.h"
 #endif
+#if defined(GOE_CHARGER)
+#include "GoECharger.h"
+#endif
 
 // SNTP resyncs roughly hourly; flag the NTP service as degraded if no sync has
 // landed in this long, allowing a couple of missed cycles before warning.
@@ -173,8 +176,50 @@ String AmsJsonGenerator::generateServicesJson(const ServiceStatusContext& ctx) {
     }
     #endif
 
+    #if defined(GOE_CHARGER)
+    {
+        GoEChargerConfig goe;
+        if(ctx.config->getGoEChargerConfig(goe) && goe.enabled) {
+            uint8_t s = ctx.goeCharger == NULL ? 2 : ctx.goeCharger->getState();
+            int16_t err = ctx.goeCharger == NULL ? 0 : ctx.goeCharger->getLastError();
+            appendServiceEntry(out, "goe", s, err, goe.host, "go-eCharger");
+        }
+    }
+    #endif
+
     return out;
 }
+
+#if defined(GOE_CHARGER)
+String AmsJsonGenerator::generateGoEChargerJson(GoECharger* charger) {
+    if(charger == NULL) return F("null");
+    char json[448];
+    snprintf_P(json, sizeof(json), PSTR("{\"l\":%u,\"a\":%u,\"c\":[%.1f,%.1f,%.1f],\"p\":%s,\"b\":%s,\"s\":%s,\"car\":%u,\"ce\":%u,\"alw\":%s,\"cl\":%u,\"cus\":%u,\"wh\":%.1f,\"pe\":%s,\"pa\":%s,\"pt\":%u,\"pl\":%u,\"fl\":%u,\"hl\":%.3f,\"pp\":%u,\"bc\":%u}"),
+        charger->getCurrentLimit(),
+        charger->getAllowedCurrent(),
+        charger->getChargerCurrent(0),
+        charger->getChargerCurrent(1),
+        charger->getChargerCurrent(2),
+        charger->isPaused() ? "true" : "false",
+        charger->isBelowMinimum() ? "true" : "false",
+        charger->isSafetyStopEnabled() ? "true" : "false",
+        charger->getCarState(),
+        charger->getChargerError(),
+        charger->isChargeAllowed() ? "true" : "false",
+        charger->getCableLimit(),
+        charger->getCableLockState(),
+        charger->getSessionEnergy(),
+        charger->isPeakLimitEnabled() ? "true" : "false",
+        charger->isPeakDataAvailable() ? "true" : "false",
+        charger->getConfiguredPeakLimit(),
+        charger->getPeakCurrentLimit(),
+        charger->getFuseCurrentLimit(),
+        charger->getHourImport(),
+        charger->getProjectedHourPower(),
+        charger->getBindingConstraint());
+    return String(json);
+}
+#endif
 
 void AmsJsonGenerator::generateDayPlotJson(AmsDataStorage* ds, char* buf, size_t bufSize) {
 		uint16_t pos = snprintf_P(buf, bufSize, PSTR("{\"unit\":\"kwh\""));
@@ -250,6 +295,9 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 
 	ZmartChargeConfig zcc;
 	config->getZmartChargeConfig(zcc);
+
+	GoEChargerConfig goe;
+	config->getGoEChargerConfig(goe);
 
 	// General
 	EMIT(PSTR(",\"g\":{\"t\":\"%s\",\"h\":\"%s\",\"s\":%d,\"u\":\"%s\",\"p\":\"%s\",\"c\":\"%s\"}"),
@@ -462,6 +510,21 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 		#endif
 		zcc.enabled ? "true" : "false",
 		zcc.token
+	);
+
+	// Local go-eCharger load balancing
+	EMIT(PSTR(",\"ge\":{\"e\":%s,\"h\":\"%s\",\"p\":%u,\"m\":%u,\"r\":%u,\"i\":%u,\"t\":%u,\"s\":%s,\"pe\":%s,\"pl\":%.1f,\"x\":[%u,%u,%u]}"),
+		goe.enabled ? "true" : "false",
+		goe.host,
+		goe.port,
+		goe.maxCurrent,
+		goe.safetyMargin,
+		goe.updateInterval,
+		goe.meterTimeout,
+		goe.pauseBelowMinimum ? "true" : "false",
+		goe.peakLimitEnabled ? "true" : "false",
+		goe.peakLimit / 1000.0f,
+		goe.phaseMap[0], goe.phaseMap[1], goe.phaseMap[2]
 	);
 
 	EMIT(PSTR("}")); // End of config

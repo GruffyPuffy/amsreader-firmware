@@ -13,6 +13,7 @@
         ntp: "NTP",
         cloud: "Cloud",
         zc: "ZmartCharge",
+        goe: "go-eCharger",
     };
 
     function label(svc) {
@@ -36,6 +37,7 @@
         price: "price",
         cloud: "http",
         zc: "http",
+        goe: "http",
     };
 
     function errorLabel(svc) {

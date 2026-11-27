@@ -36,6 +36,7 @@
 #define CONFIG_CLOUD_START 1742
 #define CONFIG_UPGRADE_INFO_START 1934
 #define CONFIG_ZC_START 2000
+#define CONFIG_GOE_START 2096
 
 #define CONFIG_METER_START_103 32
 #define CONFIG_UPGRADE_INFO_START_103 216
@@ -291,6 +292,22 @@ struct ZmartChargeConfig {
 	char baseUrl[64];
 }; // 86
 
+struct GoEChargerConfig {
+	bool enabled;
+	char host[64];
+	uint16_t port;
+	uint8_t maxCurrent;
+	uint8_t safetyMargin;
+	uint8_t updateInterval;
+	uint8_t meterTimeout;
+	bool pauseBelowMinimum;
+	uint8_t phaseMap[3];
+	uint8_t magic;
+	bool peakLimitEnabled;
+	uint16_t peakLimit;
+	uint8_t peakMagic;
+}; // 82
+
 class AmsConfiguration {
 public:
 	bool load();
@@ -391,6 +408,12 @@ public:
 	void clearZmartChargeConfig(ZmartChargeConfig&);
 	bool isZmartChargeConfigChanged();
 	void ackZmartChargeConfig();
+
+	bool getGoEChargerConfig(GoEChargerConfig&);
+	bool setGoEChargerConfig(GoEChargerConfig&);
+	void clearGoEChargerConfig(GoEChargerConfig&);
+	bool isGoEChargerConfigChanged();
+	void ackGoEChargerConfig();
 	
 	uint32_t getChipId();
 	void getUniqueName(char* buffer, size_t length);
@@ -402,7 +425,7 @@ protected:
 private:
 	uint8_t configVersion = 0;
 
-	bool sysChanged = false, networkChanged = false, mqttChanged = false, webChanged = false, meterChanged = true, ntpChanged = true, priceChanged = false, energyAccountingChanged = true, cloudChanged = true, uiLanguageChanged = false, zcChanged = true;
+	bool sysChanged = false, networkChanged = false, mqttChanged = false, webChanged = false, meterChanged = true, ntpChanged = true, priceChanged = false, energyAccountingChanged = true, cloudChanged = true, uiLanguageChanged = false, zcChanged = true, goeChanged = true;
 
 	bool relocateConfig103(); // 2.2.12, until, but not including 2.3
 
@@ -411,4 +434,3 @@ private:
 	void deleteFromFs(uint8_t version);
 };
 #endif
-

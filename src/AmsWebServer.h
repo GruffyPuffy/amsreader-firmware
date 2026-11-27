@@ -46,6 +46,9 @@
 #if defined(ZMART_CHARGE)
 #include "ZmartChargeCloudConnector.h"
 #endif
+#if defined(GOE_CHARGER)
+#include "GoECharger.h"
+#endif
 
 #include "LittleFS.h"
 
@@ -65,6 +68,9 @@ public:
 	#endif
 	#if defined(ZMART_CHARGE)
 	void setZmartCharge(ZmartChargeCloudConnector* zcloud);
+	#endif
+	#if defined(GOE_CHARGER)
+	void setGoECharger(GoECharger* charger);
 	#endif
 	void setTimezone(Timezone* tz);
 	void setMqttEnabled(bool);
@@ -108,6 +114,9 @@ private:
 	#endif
 	#if defined(ZMART_CHARGE)
 	ZmartChargeCloudConnector* zcloud = NULL;
+	#endif
+	#if defined(GOE_CHARGER)
+	GoECharger* goeCharger = NULL;
 	#endif
 	bool uploading = false;
 	File file;

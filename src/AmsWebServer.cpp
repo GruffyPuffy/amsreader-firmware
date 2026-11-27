@@ -221,6 +221,11 @@ void AmsWebServer::setZmartCharge(ZmartChargeCloudConnector* zcloud) {
 	this->zcloud = zcloud;
 }
 #endif
+#if defined(GOE_CHARGER)
+void AmsWebServer::setGoECharger(GoECharger* charger) {
+	this->goeCharger = charger;
+}
+#endif
 
 void AmsWebServer::setConnectionHandler(ConnectionHandler* ch) {
 	this->ch = ch;
@@ -324,6 +329,9 @@ ServiceStatusContext AmsWebServer::serviceStatusContext() {
 	#if defined(ZMART_CHARGE)
 	ctx.zcloud = zcloud;
 	#endif
+	#if defined(GOE_CHARGER)
+	ctx.goeCharger = goeCharger;
+	#endif
 	return ctx;
 }
 
@@ -385,6 +393,15 @@ uint8_t AmsWebServer::computeServicesAggregate() {
 		if(config->getZmartChargeConfig(zc) && zc.enabled) {
 			if(zcloud == NULL || zcloud->getLastUpdate() == 0) bump(2);
 			else bump(zcloud->isLastFailed() ? 3 : 1);
+		}
+	}
+	#endif
+
+	#if defined(GOE_CHARGER)
+	{
+		GoEChargerConfig goe;
+		if(config->getGoEChargerConfig(goe) && goe.enabled) {
+			bump(goeCharger == NULL ? 2 : goeCharger->getState());
 		}
 	}
 	#endif
@@ -489,8 +506,17 @@ void AmsWebServer::sysinfoJson() {
 	if(!features.isEmpty()) features += ",";
 	features += "\"zc\"";
 	#endif
+	#if defined(GOE_CHARGER)
+	if(!features.isEmpty()) features += ",";
+	features += "\"goe\"";
+	#endif
 
 	String services = AmsJsonGenerator::generateServicesJson(serviceStatusContext());
+	#if defined(GOE_CHARGER)
+	String goeStatus = AmsJsonGenerator::generateGoEChargerJson(goeCharger);
+	#else
+	String goeStatus = F("null");
+	#endif
 
 	int size = snprintf_P(buf, BUF_SIZE_COMMON, SYSINFO_JSON,
 		FirmwareVersion::VersionString,
@@ -578,6 +604,7 @@ void AmsWebServer::sysinfoJson() {
 		ea->getIncomeLastMonth(),
 		(uint16_t) (tz == NULL ? 0 : (tz->toLocal(now)-now)/3600),
 		features.c_str(),
+		goeStatus.c_str(),
 		services.c_str()
 	);
 
@@ -979,9 +1006,14 @@ void AmsWebServer::configurationJson() {
 	server.sendHeader(HEADER_EXPIRES, EXPIRES_OFF);
 
 	server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+	// send() writes the headers; the sink then writes the JSON as HTTP chunks.
 	server.send(200, MIME_JSON, "");
 	WebServerJsonSink<decltype(server)> sink(server);
 	AmsJsonGenerator::generateConfigurationJson(config, sink);
+	// Complete the chunked response before returning. Relying on WebServer's
+	// post-handler finalizer leaves fetch().json() waiting on some framework /
+	// connection combinations until the browser starts another request.
+	server.sendContent("");
 }
 
 void AmsWebServer::priceConfigJson() {
@@ -1527,6 +1559,25 @@ void AmsWebServer::handleSave() {
 			strcpy(zcc.baseUrl, server.arg(F("czu")).c_str());
 		}
 		config->setZmartChargeConfig(zcc);
+	}
+
+	if(server.hasArg(F("ge")) && server.arg(F("ge")) == F("true")) {
+		GoEChargerConfig goe;
+		config->getGoEChargerConfig(goe);
+		goe.enabled = server.hasArg(F("gee")) && server.arg(F("gee")) == F("true");
+		if(server.hasArg(F("geh"))) strlcpy(goe.host, server.arg(F("geh")).c_str(), sizeof(goe.host));
+		if(server.hasArg(F("gep"))) goe.port = server.arg(F("gep")).toInt();
+		if(server.hasArg(F("gem"))) goe.maxCurrent = server.arg(F("gem")).toInt();
+		if(server.hasArg(F("ger"))) goe.safetyMargin = server.arg(F("ger")).toInt();
+		if(server.hasArg(F("gei"))) goe.updateInterval = server.arg(F("gei")).toInt();
+		if(server.hasArg(F("get"))) goe.meterTimeout = server.arg(F("get")).toInt();
+		goe.pauseBelowMinimum = server.hasArg(F("ges")) && server.arg(F("ges")) == F("true");
+		goe.peakLimitEnabled = server.hasArg(F("gepe")) && server.arg(F("gepe")) == F("true");
+		if(server.hasArg(F("gepl"))) goe.peakLimit = roundf(server.arg(F("gepl")).toFloat() * 1000.0f);
+		if(server.hasArg(F("gex1"))) goe.phaseMap[0] = server.arg(F("gex1")).toInt();
+		if(server.hasArg(F("gex2"))) goe.phaseMap[1] = server.arg(F("gex2")).toInt();
+		if(server.hasArg(F("gex3"))) goe.phaseMap[2] = server.arg(F("gex3")).toInt();
+		config->setGoEChargerConfig(goe);
 	}
 
 	if(server.hasArg(F("r")) && server.arg(F("r")) == F("true")) {

@@ -59,6 +59,9 @@ class CloudConnector;
 #if defined(ZMART_CHARGE)
 class ZmartChargeCloudConnector;
 #endif
+#if defined(GOE_CHARGER)
+class GoECharger;
+#endif
 
 /**
  * Everything the services array reports on. Both the web UI and the MQTT
@@ -79,6 +82,9 @@ struct ServiceStatusContext {
     #endif
     #if defined(ZMART_CHARGE)
     ZmartChargeCloudConnector* zcloud = NULL;
+    #endif
+    #if defined(GOE_CHARGER)
+    GoECharger* goeCharger = NULL;
     #endif
 };
 
@@ -102,4 +108,7 @@ public:
     // both call sites need it as one contiguous value, and a fixed buffer would
     // risk truncating to invalid JSON when hostnames are long.
     static String generateServicesJson(const ServiceStatusContext& ctx);
+    #if defined(GOE_CHARGER)
+    static String generateGoEChargerJson(GoECharger* charger);
+    #endif
 };

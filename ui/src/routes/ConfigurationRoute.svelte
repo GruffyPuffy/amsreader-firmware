@@ -74,6 +74,7 @@
     }];
 
     let loading = true;
+    let loadError = "";
     let saving = false;
 
     let cloudenabled = false;
@@ -84,7 +85,6 @@
         if(update.version) {
             cloudenabled = update?.c?.e;
             configuration = update;
-            loading = false;
             languages = [{ code: 'en', name: 'English'}];
             if(configuration?.u?.lang && configuration.u.lang != 'en') {
                 languages.push({ code: configuration.u.lang, name: translations.language?.name ?? "Unknown"})
@@ -92,7 +92,19 @@
             languages.push({ code: 'hub', name: 'Load from server'})
         }
     });
-    getConfiguration();
+    async function loadConfiguration() {
+        loading = true;
+        loadError = "";
+        try {
+            await getConfiguration();
+        } catch(error) {
+            console.error("Unable to load configuration", error);
+            loadError = "Unable to load configuration from the device";
+        } finally {
+            loading = false;
+        }
+    }
+    loadConfiguration();
 
     let manual = true;
     let networks = {};
@@ -823,7 +835,7 @@
                 </div>
                 {/if}
                 <div class="my-1">
-                    <label><input type="checkbox" class="rounded mb-1" name="ces" value="true" bind:checked={configuration.c.es}/> Flexpartner.Energy
+                    <label><input type="checkbox" class="rounded mb-1" name="ces" value="true" bind:checked={configuration.c.es}/> Flexpartner.Energy</label>
                     {#if configuration?.c?.es}
                         <div class="pl-5">MAC: {sysinfo.mac}</div>
                         <div class="pl-5">Meter ID: {sysinfo.meter.id ? sysinfo.meter.id : "missing, required"}</div>
@@ -843,6 +855,73 @@
                             <input name="czt" bind:value={configuration.c.zt} type="text" class="in-s" placeholder="ZmartCharge token"/>
                         </div>
                     {/if}
+                {/if}
+            </div>
+        {/if}
+        {#if configuration?.ge && sysinfo?.features?.includes('goe')}
+            <div class="cnt">
+                <strong class="text-sm">go-eCharger load balancing</strong>
+                <input type="hidden" name="ge" value="true"/>
+                <div class="my-1">
+                    <label><input type="checkbox" name="gee" value="true" bind:checked={configuration.ge.e} class="rounded mb-1"/> Enabled</label>
+                </div>
+                {#if configuration.ge.e}
+                    <div class="my-1">
+                        Charger address<br/>
+                        <div class="flex">
+                            <input name="geh" bind:value={configuration.ge.h} type="text" maxlength="63" class="in-f w-full" placeholder="192.168.1.50" pattern={asciiPattern}/>
+                            <input name="gep" bind:value={configuration.ge.p} type="number" min="1" max="65535" class="in-l tr w-24"/>
+                        </div>
+                    </div>
+                    <div class="my-1 grid grid-cols-2 gap-2">
+                        <label>
+                            Maximum current
+                            <span class="flex"><input name="gem" bind:value={configuration.ge.m} type="number" min="6" max="32" class="in-f tr w-full"/><span class="in-post">A</span></span>
+                        </label>
+                        <label>
+                            Safety margin
+                            <span class="flex"><input name="ger" bind:value={configuration.ge.r} type="number" min="0" max="10" class="in-f tr w-full"/><span class="in-post">A</span></span>
+                        </label>
+                    </div>
+                    <div class="my-1">
+                        <label><input type="checkbox" name="ges" value="true" bind:checked={configuration.ge.s} class="rounded mb-1"/> Stop charging when safe current is below 6 A</label>
+                        <p class="text-xs text-gray-500">When disabled, the charger is limited to 6 A instead and its start/stop state is never changed.</p>
+                    </div>
+                    <div class="my-1">
+                        <label><input type="checkbox" name="gepe" value="true" bind:checked={configuration.ge.pe} class="rounded mb-1"/> Limit hourly average grid power</label>
+                        {#if configuration.ge.pe}
+                            <label class="block pl-5">
+                                Maximum clock-hour average
+                                <span class="flex"><input name="gepl" bind:value={configuration.ge.pl} type="number" min="1" max="50" step="0.1" class="in-f tr w-full"/><span class="in-post">kW</span></span>
+                            </label>
+                        {/if}
+                        <p class="text-xs text-gray-500">Uses imported grid energy accumulated since the start of the current clock hour. This limits each hour; your grid company's monthly peak-selection rules are applied separately on the bill.</p>
+                    </div>
+                    <div class="my-1 grid grid-cols-2 gap-2">
+                        <label>
+                            Update interval
+                            <span class="flex"><input name="gei" bind:value={configuration.ge.i} type="number" min="2" max="60" class="in-f tr w-full"/><span class="in-post">s</span></span>
+                        </label>
+                        <label>
+                            Meter timeout
+                            <span class="flex"><input name="get" bind:value={configuration.ge.t} type="number" min="10" max="120" class="in-f tr w-full"/><span class="in-post">s</span></span>
+                        </label>
+                    </div>
+                    <div class="my-1">
+                        Charger-to-meter phase mapping
+                        <div class="grid grid-cols-3 gap-2">
+                            {#each [0,1,2] as phase}
+                                <label>L{phase + 1}
+                                    <select name="gex{phase + 1}" bind:value={configuration.ge.x[phase]} class="in-s">
+                                        <option value={0}>Meter L1</option>
+                                        <option value={1}>Meter L2</option>
+                                        <option value={2}>Meter L3</option>
+                                    </select>
+                                </label>
+                            {/each}
+                        </div>
+                    </div>
+                    <p class="text-xs text-gray-500">Uses the meter main-fuse setting. Normal regulation changes only the temporary current limit. A safety stop is never released by amsleser; the app or external scheduler controls the next start.</p>
                 {/if}
             </div>
         {/if}
@@ -1045,6 +1124,14 @@
     </div>
 </form>
 
+{#if loadError}
+    <div class="fixed inset-0 z-50 bg-gray-500 dark:bg-gray-900 bg-opacity-50 dark:bg-opacity-80 flex items-center justify-center">
+        <div class="bg-white dark:bg-gray-600 m-2 p-4 rounded-md shadow-lg text-gray-700 dark:text-white w-96">
+            <div>{loadError}</div>
+            <button type="button" class="btn-pri mt-3" on:click={loadConfiguration}>Retry</button>
+        </div>
+    </div>
+{/if}
 <Mask active={loading} message={translations.conf?.mask?.loading ?? "Loading"}/>
 <Mask active={saving} message={translations.conf?.mask?.saving ?? "Saving"}/>
 <Mask active={isFactoryReset} message={translations.conf?.mask?.reset ?? "Factory reset"}/>

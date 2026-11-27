@@ -256,6 +256,20 @@ float EnergyAccounting::getUseThisHour() {
     return sanitize(realtimeData->use);
 }
 
+bool EnergyAccounting::getCurrentHourUsage(float& importedKwh, uint16_t& elapsedSeconds) {
+    if(!init || tz == NULL) return false;
+    time_t now = time(nullptr);
+    if(now < FirmwareVersion::BuildEpoch) return false;
+    tmElements_t local;
+    breakTime(tz->toLocal(now), local);
+    // For list-2 meters the accounting rollover may intentionally happen at
+    // minute 1. Do not expose the previous hour's energy during that window.
+    if(realtimeData->currentHour != local.Hour) return false;
+    importedKwh = getUseThisHour();
+    elapsedSeconds = ((uint16_t) local.Minute * 60) + local.Second;
+    return true;
+}
+
 float EnergyAccounting::getUseToday() {
     if(tz == NULL) return 0.0;
     float ret = 0.0;

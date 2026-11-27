@@ -37,6 +37,7 @@ public:
     bool isStaleCounter(AmsData& other);
 
     uint64_t getLastUpdateMillis();
+    uint64_t getLastList2Millis();
 
     time_t getPackageTimestamp();
 

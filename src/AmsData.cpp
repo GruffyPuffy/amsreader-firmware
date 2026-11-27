@@ -302,6 +302,10 @@ uint64_t AmsData::getLastUpdateMillis() {
     return this->lastUpdateMillis;
 }
 
+uint64_t AmsData::getLastList2Millis() {
+    return this->lastList2;
+}
+
 time_t AmsData::getPackageTimestamp() {
     return this->packageTimestamp;
 }

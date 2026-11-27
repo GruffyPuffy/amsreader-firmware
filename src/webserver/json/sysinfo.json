@@ -68,5 +68,6 @@
     },
     "clock_offset": %d,
     "features": [%s],
+    "goe": %s,
     "services": [%s]
 }

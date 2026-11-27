@@ -88,6 +88,7 @@ public:
     bool isInitialized();
 
     float getUseThisHour();
+    bool getCurrentHourUsage(float& importedKwh, uint16_t& elapsedSeconds);
     float getUseToday();
     float getUseThisMonth();
     float getUseLastMonth();

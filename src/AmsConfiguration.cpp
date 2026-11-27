@@ -902,6 +902,106 @@ void AmsConfiguration::ackZmartChargeConfig() {
 	zcChanged = false;
 }
 
+static bool validGoEPhaseMap(const uint8_t phaseMap[3]) {
+	return phaseMap[0] < 3 && phaseMap[1] < 3 && phaseMap[2] < 3 &&
+		phaseMap[0] != phaseMap[1] && phaseMap[0] != phaseMap[2] && phaseMap[1] != phaseMap[2];
+}
+
+static void normalizeGoEChargerConfig(GoEChargerConfig& config) {
+	if(config.peakMagic != 0x50) {
+		config.peakLimitEnabled = false;
+		config.peakLimit = 8000;
+	}
+	config.host[sizeof(config.host) - 1] = '\0';
+	stripNonAscii((uint8_t*) config.host, sizeof(config.host));
+	if(strncmp(config.host, "http://", 7) == 0) {
+		memmove(config.host, config.host + 7, strlen(config.host + 7) + 1);
+	}
+	for(size_t i = 0; config.host[i] != '\0'; i++) {
+		char c = config.host[i];
+		if(!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_')) {
+			config.host[i] = '\0';
+			break;
+		}
+	}
+	if(config.port == 0) config.port = 80;
+	if(config.maxCurrent < 6 || config.maxCurrent > 32) config.maxCurrent = 16;
+	if(config.safetyMargin > 10) config.safetyMargin = 2;
+	if(config.updateInterval < 2 || config.updateInterval > 60) config.updateInterval = 5;
+	if(config.meterTimeout < 10 || config.meterTimeout > 120) config.meterTimeout = 30;
+	if(config.peakLimit < 1000 || config.peakLimit > 50000) config.peakLimit = 8000;
+	if(!validGoEPhaseMap(config.phaseMap)) {
+		config.phaseMap[0] = 0;
+		config.phaseMap[1] = 1;
+		config.phaseMap[2] = 2;
+	}
+	config.magic = 0x47;
+	config.peakMagic = 0x50;
+	if(strlen(config.host) == 0) config.enabled = false;
+}
+
+bool AmsConfiguration::getGoEChargerConfig(GoEChargerConfig& config) {
+	if(!hasConfig()) {
+		clearGoEChargerConfig(config);
+		return false;
+	}
+	EEPROM.get(CONFIG_GOE_START, config);
+	if(config.magic != 0x47) {
+		clearGoEChargerConfig(config);
+		return true;
+	}
+	normalizeGoEChargerConfig(config);
+	return true;
+}
+
+bool AmsConfiguration::setGoEChargerConfig(GoEChargerConfig& config) {
+	normalizeGoEChargerConfig(config);
+	GoEChargerConfig existing;
+	if(getGoEChargerConfig(existing)) {
+		goeChanged |= config.enabled != existing.enabled;
+		goeChanged |= strcmp(config.host, existing.host) != 0;
+		goeChanged |= config.port != existing.port;
+		goeChanged |= config.maxCurrent != existing.maxCurrent;
+		goeChanged |= config.safetyMargin != existing.safetyMargin;
+		goeChanged |= config.updateInterval != existing.updateInterval;
+		goeChanged |= config.meterTimeout != existing.meterTimeout;
+		goeChanged |= config.pauseBelowMinimum != existing.pauseBelowMinimum;
+		goeChanged |= config.peakLimitEnabled != existing.peakLimitEnabled;
+		goeChanged |= config.peakLimit != existing.peakLimit;
+		goeChanged |= memcmp(config.phaseMap, existing.phaseMap, sizeof(config.phaseMap)) != 0;
+	} else {
+		goeChanged = true;
+	}
+	EEPROM.put(CONFIG_GOE_START, config);
+	return goeChanged;
+}
+
+void AmsConfiguration::clearGoEChargerConfig(GoEChargerConfig& config) {
+	memset(&config, 0, sizeof(config));
+	config.port = 80;
+	config.maxCurrent = 16;
+	config.safetyMargin = 2;
+	config.updateInterval = 5;
+	config.meterTimeout = 30;
+	config.pauseBelowMinimum = true;
+	config.peakLimitEnabled = false;
+	config.peakLimit = 8000;
+	config.phaseMap[0] = 0;
+	config.phaseMap[1] = 1;
+	config.phaseMap[2] = 2;
+	config.magic = 0x47;
+	config.peakMagic = 0x50;
+}
+
+bool AmsConfiguration::isGoEChargerConfigChanged() {
+	return goeChanged;
+}
+
+void AmsConfiguration::ackGoEChargerConfig() {
+	goeChanged = false;
+}
+
 void AmsConfiguration::setUiLanguageChanged() {
 	uiLanguageChanged = true;
 }
@@ -988,6 +1088,10 @@ void AmsConfiguration::clear() {
 	ZmartChargeConfig zc;
 	clearZmartChargeConfig(zc);
 	EEPROM.put(CONFIG_ZC_START, zc);
+
+	GoEChargerConfig goe;
+	clearGoEChargerConfig(goe);
+	EEPROM.put(CONFIG_GOE_START, goe);
 
 	EEPROM.put(EEPROM_CONFIG_ADDRESS, EEPROM_CLEARED_INDICATOR);
 	EEPROM.commit();
@@ -1127,6 +1231,10 @@ bool AmsConfiguration::relocateConfig103() {
 	ZmartChargeConfig zcc;
 	clearZmartChargeConfig(zcc);
 	EEPROM.put(CONFIG_ZC_START, zcc);
+
+	GoEChargerConfig goe;
+	clearGoEChargerConfig(goe);
+	EEPROM.put(CONFIG_GOE_START, goe);
 
 	EEPROM.put(EEPROM_CONFIG_ADDRESS, 104);
 	return EEPROM.commit();

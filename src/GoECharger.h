@@ -1,0 +1,136 @@
+/**
+ * @copyright Utilitech AS 2023-2026
+ * License: Fair Source 5
+ *
+ * Local go-eCharger HTTP API v2 client and single-charger load balancer.
+ */
+#pragma once
+
+#include <Arduino.h>
+#include <math.h>
+#include "AmsConfiguration.h"
+#include "AmsData.h"
+
+class EnergyAccounting;
+
+struct GoELoadCalculation {
+    uint8_t limit;
+    float available[3];
+};
+
+class GoECharger {
+public:
+    explicit GoECharger(Print* debugger);
+
+    void configure(const GoEChargerConfig& config);
+    void loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accounting);
+    void release();
+
+    uint8_t getState() const;
+    int16_t getLastError() const { return lastError; }
+    uint64_t getLastUpdate() const { return lastUpdate; }
+    uint8_t getCurrentLimit() const { return currentLimit; }
+    float getChargerCurrent(uint8_t phase) const { return phase < 3 ? chargerCurrent[phase] : 0; }
+    bool isPaused() const { return lastForceState == 1; }
+    uint8_t getCarState() const { return carState; }
+    uint8_t getChargerError() const { return chargerError; }
+    uint8_t getAllowedCurrent() const { return allowedCurrent; }
+    uint8_t getCableLimit() const { return cableLimit; }
+    uint8_t getCableLockState() const { return cableLockState; }
+    float getSessionEnergy() const { return sessionEnergy; }
+    bool isChargeAllowed() const { return chargeAllowed; }
+    bool isBelowMinimum() const { return belowMinimum; }
+    bool isSafetyStopEnabled() const { return config.pauseBelowMinimum; }
+    bool isPeakLimitEnabled() const { return config.peakLimitEnabled; }
+    bool isPeakDataAvailable() const { return peakDataAvailable; }
+    uint16_t getConfiguredPeakLimit() const { return config.peakLimit; }
+    uint8_t getFuseCurrentLimit() const { return fuseCurrentLimit; }
+    uint8_t getPeakCurrentLimit() const { return peakCurrentLimit; }
+    float getHourImport() const { return hourImport; }
+    uint16_t getProjectedHourPower() const { return projectedHourPower; }
+    uint8_t getBindingConstraint() const { return bindingConstraint; }
+
+    // Pure calculation kept public so its safety behaviour can be unit tested.
+    static GoELoadCalculation calculateLimit(
+        const float meterCurrent[3],
+        const float chargerCurrent[3],
+        const uint8_t phaseMap[3],
+        uint8_t activePhases,
+        uint16_t mainFuse,
+        uint8_t safetyMargin,
+        uint8_t maximum
+    ) {
+        GoELoadCalculation result = { maximum, { 0, 0, 0 } };
+        if(activePhases == 0) activePhases = 0x07; // Conservative before charging starts.
+
+        for(uint8_t chargerPhase = 0; chargerPhase < 3; chargerPhase++) {
+            if((activePhases & (1 << chargerPhase)) == 0) continue;
+            uint8_t meterPhase = phaseMap[chargerPhase];
+            float otherLoad = meterCurrent[meterPhase] - chargerCurrent[chargerPhase];
+            if(otherLoad < 0) otherLoad = 0;
+            float available = ((float) mainFuse) - safetyMargin - otherLoad;
+            result.available[chargerPhase] = available;
+            int candidate = (int) floorf(available + 0.001f);
+            if(candidate < 0) candidate = 0;
+            if(candidate < result.limit) result.limit = candidate;
+        }
+        if(result.limit > maximum) result.limit = maximum;
+        return result;
+    }
+
+    static uint8_t calculatePeakLimit(
+        uint16_t peakLimitWatts,
+        float importedKwh,
+        uint16_t elapsedSeconds,
+        uint32_t meterImportPower,
+        float chargerPower,
+        float wattsPerAmp,
+        uint8_t maximum
+    ) {
+        if(elapsedSeconds > 3599) elapsedSeconds = 3599;
+        uint16_t remainingSeconds = 3600 - elapsedSeconds;
+        float remainingEnergyWh = peakLimitWatts - (importedKwh * 1000.0f);
+        if(remainingEnergyWh <= 0 || wattsPerAmp < 1) return 0;
+        float allowedGridPower = remainingEnergyWh * 3600.0f / remainingSeconds;
+        float allowedChargerPower = chargerPower + allowedGridPower - meterImportPower;
+        if(allowedChargerPower <= 0) return 0;
+        int limit = (int) floorf((allowedChargerPower / wattsPerAmp) + 0.001f);
+        if(limit < 0) limit = 0;
+        if(limit > maximum) limit = maximum;
+        return (uint8_t) limit;
+    }
+
+private:
+    bool readStatus(float chargerCurrent[3], uint8_t& activePhases, uint8_t& forceState);
+    bool setLimit(uint8_t limit, int8_t forceState);
+    bool meterIsUsable(AmsData& meter, uint16_t mainFuse, uint64_t now);
+    void applyFailSafe();
+
+    Print* debugger;
+    GoEChargerConfig config = {};
+    uint64_t lastAttempt = 0;
+    uint64_t lastUpdate = 0;
+    uint64_t lastMeterReading = 0;
+    uint64_t lastCommand = 0;
+    int16_t lastError = 0;
+    uint8_t currentLimit = 0;
+    uint8_t fuseCurrentLimit = 0;
+    uint8_t peakCurrentLimit = 0;
+    uint8_t bindingConstraint = 0;
+    float chargerCurrent[3] = { 0, 0, 0 };
+    uint8_t lastForceState = 0;
+    uint8_t carState = 0;
+    uint8_t chargerError = 0;
+    uint8_t allowedCurrent = 0;
+    uint8_t cableLimit = 0;
+    uint8_t cableLockState = 0;
+    float sessionEnergy = 0;
+    float chargerPower = 0;
+    float hourImport = 0;
+    uint16_t projectedHourPower = 0;
+    uint8_t reportedPhaseCount = 0;
+    bool chargeAllowed = false;
+    bool belowMinimum = false;
+    bool peakDataAvailable = false;
+    bool failSafeSent = false;
+};
