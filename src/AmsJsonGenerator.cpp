@@ -193,12 +193,14 @@ String AmsJsonGenerator::generateServicesJson(const ServiceStatusContext& ctx) {
 #if defined(GOE_CHARGER)
 size_t AmsJsonGenerator::generateGoEChargerJson(GoECharger* charger, char* buf, size_t size) {
     if(charger == NULL) return snprintf_P(buf, size, PSTR("null"));
-    int pos = snprintf_P(buf, size, PSTR("{\"mode\":%u,\"l\":%u,\"safe\":%u,\"av\":[%.1f,%.1f,%.1f],\"mf\":%u,\"a\":%u,\"amp\":%u,\"ama\":%u,\"c\":[%.1f,%.1f,%.1f],\"u\":[%.0f,%.0f,%.0f],\"pw\":%.0f,\"frc\":%u,\"fu\":%s,\"op\":%s,\"su\":%s,\"b\":%s,\"car\":%u,\"ms\":%u,\"done\":%s,\"mx\":%u,\"om\":%s,\"ce\":%u,\"alw\":%s,\"cl\":%u,\"cus\":%u,\"wh\":%.1f,\"pnp\":%u,\"psm\":%u,\"tmp\":%.1f,\"pe\":%s,\"pa\":%s,\"pt\":%u,\"pl\":%u,\"fl\":%u,\"hl\":%.3f,\"pp\":%u,\"bc\":%u,\"err\":%d,\"ev\":["),
+    int pos = snprintf_P(buf, size, PSTR("{\"mode\":%u,\"l\":%u,\"safe\":%u,\"av\":[%.1f,%.1f,%.1f],\"mf\":%u,\"hm\":%u,\"cf\":%u,\"a\":%u,\"amp\":%u,\"ama\":%u,\"c\":[%.1f,%.1f,%.1f],\"u\":[%.0f,%.0f,%.0f],\"pw\":%.0f,\"frc\":%u,\"fu\":%s,\"op\":%s,\"su\":%s,\"b\":%s,\"car\":%u,\"ms\":%u,\"done\":%s,\"mx\":%u,\"om\":%s,\"ce\":%u,\"alw\":%s,\"cl\":%u,\"cus\":%u,\"wh\":%.1f,\"pnp\":%u,\"psm\":%u,\"tmp\":%.1f,\"pe\":%s,\"pa\":%s,\"pt\":%u,\"pl\":%u,\"fl\":%u,\"hl\":%.3f,\"pp\":%u,\"bc\":%u,\"err\":%d,\"ev\":["),
         charger->getMode(),
         charger->getCurrentLimit(),
         charger->getSafeCurrent(),
         charger->getAvailable(0), charger->getAvailable(1), charger->getAvailable(2),
+        charger->getEffectiveFuse(),
         charger->getMainFuse(),
+        charger->getCircuitFuse(),
         charger->getAllowedCurrent(),
         charger->getRequestedCurrent(),
         charger->getAbsoluteMaxCurrent(),
@@ -535,7 +537,7 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 	);
 
 	// Local go-eCharger load balancing
-	EMIT(PSTR(",\"ge\":{\"e\":%s,\"h\":\"%s\",\"p\":%u,\"m\":%u,\"r\":%u,\"i\":%u,\"t\":%u,\"mo\":%u,\"pe\":%s,\"pl\":%.1f,\"x\":[%u,%u,%u]}"),
+	EMIT(PSTR(",\"ge\":{\"e\":%s,\"h\":\"%s\",\"p\":%u,\"m\":%u,\"r\":%u,\"i\":%u,\"t\":%u,\"mo\":%u,\"pe\":%s,\"pl\":%.1f,\"cf\":%u,\"x\":[%u,%u,%u]}"),
 		goe.enabled ? "true" : "false",
 		goe.host,
 		goe.port,
@@ -546,6 +548,7 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 		goe.mode,
 		goe.peakLimitEnabled ? "true" : "false",
 		goe.peakLimit / 1000.0f,
+		goe.circuitFuse,
 		goe.phaseMap[0], goe.phaseMap[1], goe.phaseMap[2]
 	);
 

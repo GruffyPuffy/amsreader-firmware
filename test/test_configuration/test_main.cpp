@@ -251,6 +251,32 @@ void test_goe_balancer_reports_headroom_for_inactive_phases(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 6.0f, result.available[2]);
 }
 
+void test_goe_circuit_fuse_defaults_migrates_and_validates(void) {
+    NetworkConfig network = makeNetworkConfig(false);
+    AmsConfiguration configuration = loadConfigurationWith(network);
+    GoEChargerConfig goe;
+    configuration.getGoEChargerConfig(goe);
+    TEST_ASSERT_EQUAL_UINT8(16, goe.circuitFuse);
+
+    // A config saved before the field existed has no marker byte.
+    strcpy(goe.host, "charger.local");
+    goe.circuitFuse = 0;
+    goe.circuitMagic = 0;
+    EEPROM.put(CONFIG_GOE_START, goe);
+    configuration.getGoEChargerConfig(goe);
+    TEST_ASSERT_EQUAL_UINT8(16, goe.circuitFuse);
+
+    goe.circuitFuse = 0;   // explicitly not used
+    configuration.setGoEChargerConfig(goe);
+    configuration.getGoEChargerConfig(goe);
+    TEST_ASSERT_EQUAL_UINT8(0, goe.circuitFuse);
+
+    goe.circuitFuse = 3;   // below what a car can use
+    configuration.setGoEChargerConfig(goe);
+    configuration.getGoEChargerConfig(goe);
+    TEST_ASSERT_EQUAL_UINT8(16, goe.circuitFuse);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unchanged_network_config_does_not_mark_network_changed);
@@ -270,5 +296,6 @@ int main(void) {
     RUN_TEST(test_goe_pause_suspends_after_repeated_fights);
     RUN_TEST(test_goe_pause_overrides_spread_over_more_than_an_hour_do_not_suspend);
     RUN_TEST(test_goe_balancer_reports_headroom_for_inactive_phases);
+    RUN_TEST(test_goe_circuit_fuse_defaults_migrates_and_validates);
     return UNITY_END();
 }

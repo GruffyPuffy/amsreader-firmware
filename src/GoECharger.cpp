@@ -81,7 +81,17 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
     lastAttempt = now;
 
     this->mainFuse = mainFuse > 255 ? 255 : mainFuse;
-    bool meterOk = meterIsUsable(meter, mainFuse, now);
+    // The meter cannot tell where the other load is, so it is assumed to be
+    // on the charger circuit too. That is conservative and always safe for
+    // both the main fuse and the charger circuit fuse.
+    uint16_t fuse = mainFuse;
+    circuitBinding = false;
+    if(config.circuitFuse > 0 && (fuse == 0 || config.circuitFuse < fuse)) {
+        fuse = config.circuitFuse;
+        circuitBinding = true;
+    }
+    effectiveFuse = fuse > 255 ? 255 : fuse;
+    bool meterOk = meterIsUsable(meter, fuse, now);
     int16_t meterError = meterOk ? 0 : lastError;
     if(!meterOk && !meterBad) log.add(GOE_EV_METER_BAD, meterError);
     meterBad = !meterOk;
@@ -135,11 +145,11 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
         };
         GoELoadCalculation calculation = calculateLimit(
             meterCurrent, latestChargerCurrent, config.phaseMap, activePhases,
-            mainFuse, config.safetyMargin, config.maxCurrent
+            fuse, config.safetyMargin, config.maxCurrent
         );
         fuseCurrentLimit = calculation.limit;
         for(uint8_t i = 0; i < 3; i++) available[i] = calculation.available[i] > 0 ? calculation.available[i] : 0;
-        bindingConstraint = fuseCurrentLimit < config.maxCurrent ? 1 : 3;
+        bindingConstraint = fuseCurrentLimit < config.maxCurrent ? (circuitBinding ? 5 : 1) : 3;
 
         if(config.peakLimitEnabled && accounting != NULL) {
             uint16_t elapsedSeconds = 0;

@@ -908,6 +908,10 @@ static bool validGoEPhaseMap(const uint8_t phaseMap[3]) {
 }
 
 static void normalizeGoEChargerConfig(GoEChargerConfig& config) {
+	if(config.circuitMagic != 0x46) {
+		config.circuitFuse = 16;
+	}
+	if(config.circuitFuse != 0 && config.circuitFuse < 6) config.circuitFuse = 16;
 	if(config.peakMagic != 0x50) {
 		config.peakLimitEnabled = false;
 		config.peakLimit = 8000;
@@ -939,6 +943,7 @@ static void normalizeGoEChargerConfig(GoEChargerConfig& config) {
 	}
 	config.magic = 0x47;
 	config.peakMagic = 0x50;
+	config.circuitMagic = 0x46;
 	if(strlen(config.host) == 0) config.enabled = false;
 }
 
@@ -970,6 +975,7 @@ bool AmsConfiguration::setGoEChargerConfig(GoEChargerConfig& config) {
 		goeChanged |= config.mode != existing.mode;
 		goeChanged |= config.peakLimitEnabled != existing.peakLimitEnabled;
 		goeChanged |= config.peakLimit != existing.peakLimit;
+		goeChanged |= config.circuitFuse != existing.circuitFuse;
 		goeChanged |= memcmp(config.phaseMap, existing.phaseMap, sizeof(config.phaseMap)) != 0;
 	} else {
 		goeChanged = true;
@@ -993,6 +999,8 @@ void AmsConfiguration::clearGoEChargerConfig(GoEChargerConfig& config) {
 	config.phaseMap[2] = 2;
 	config.magic = 0x47;
 	config.peakMagic = 0x50;
+	config.circuitFuse = 16;
+	config.circuitMagic = 0x46;
 }
 
 bool AmsConfiguration::isGoEChargerConfigChanged() {

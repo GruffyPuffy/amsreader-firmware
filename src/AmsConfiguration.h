@@ -317,7 +317,9 @@ struct GoEChargerConfig {
 	bool peakLimitEnabled;
 	uint16_t peakLimit;
 	uint8_t peakMagic;
-}; // 82
+	uint8_t circuitFuse; // fuse on the circuit feeding the charger, 0 = not used
+	uint8_t circuitMagic;
+}; // 84
 
 class AmsConfiguration {
 public:

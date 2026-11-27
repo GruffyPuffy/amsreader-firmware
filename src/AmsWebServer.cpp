@@ -1661,6 +1661,7 @@ void AmsWebServer::handleSave() {
 		if(server.hasArg(F("gemo"))) goe.mode = server.arg(F("gemo")).toInt();
 		goe.peakLimitEnabled = server.hasArg(F("gepe")) && server.arg(F("gepe")) == F("true");
 		if(server.hasArg(F("gepl"))) goe.peakLimit = roundf(server.arg(F("gepl")).toFloat() * 1000.0f);
+		if(server.hasArg(F("gecf"))) goe.circuitFuse = server.arg(F("gecf")).toInt();
 		if(server.hasArg(F("gex1"))) goe.phaseMap[0] = server.arg(F("gex1")).toInt();
 		if(server.hasArg(F("gex2"))) goe.phaseMap[1] = server.arg(F("gex2")).toInt();
 		if(server.hasArg(F("gex3"))) goe.phaseMap[2] = server.arg(F("gex3")).toInt();

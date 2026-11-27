@@ -50,6 +50,8 @@ public:
     bool isOverMax() const { return overMax; }
     uint8_t getMaxCurrent() const { return config.maxCurrent; }
     uint8_t getMainFuse() const { return mainFuse; }
+    uint8_t getEffectiveFuse() const { return effectiveFuse; }
+    uint8_t getCircuitFuse() const { return config.circuitFuse; }
     uint8_t getSafetyMargin() const { return config.safetyMargin; }
     uint8_t getChargerError() const { return chargerError; }
     uint8_t getAllowedCurrent() const { return allowedCurrent; }
@@ -150,6 +152,8 @@ private:
     uint8_t currentLimit = 0;
     uint8_t safeCurrent = 0;
     uint8_t mainFuse = 0;
+    uint8_t effectiveFuse = 0;
+    bool circuitBinding = false;
     uint8_t fuseCurrentLimit = 0;
     uint8_t peakCurrentLimit = 0;
     uint8_t bindingConstraint = 0;

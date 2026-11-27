@@ -892,7 +892,7 @@
                     </div>
                     <div class="my-1 grid grid-cols-2 gap-2">
                         <label>
-                            Maximum current (our cap)
+                            Max current
                             <span class="flex"><input name="gem" bind:value={configuration.ge.m} type="number" min="6" max="32" class="in-f tr w-full"/><span class="in-post">A</span></span>
                         </label>
                         <label>
@@ -900,10 +900,17 @@
                             <span class="flex"><input name="ger" bind:value={configuration.ge.r} type="number" min="0" max="10" class="in-f tr w-full"/><span class="in-post">A</span></span>
                         </label>
                     </div>
+                    <div class="my-1">
+                        <label>
+                            Charger circuit fuse
+                            <span class="flex"><input name="gecf" bind:value={configuration.ge.cf} type="number" min="0" max="255" class="in-f tr w-full"/><span class="in-post">A</span></span>
+                        </label>
+                        <p class="text-xs text-gray-500">Fuse on the circuit feeding the charger, e.g. a 16 A feed to a garage or sub-panel (0 = not used). The meter cannot see which circuit other load is on, so all other load is assumed to share this circuit. The lower of this and the main fuse ({configuration?.m?.f ?? "?"} A) is used.</p>
+                    </div>
                     <p class="text-xs text-gray-500 my-1">
                         All currents are per phase. When charging on 3 phases, 6 A means 6 A on each phase (about 4.1 kW); 16 A is about 11 kW. On 1 phase, 6 A is about 1.4 kW.
-                        The car may use up to main fuse ({configuration?.m?.f ?? "?"} A) minus margin minus the other load on the busiest phase.
-                        Example: 20 A fuse, 2 A margin and 10 A of other load leaves 8 A for the car.
+                        The car may use up to the lower fuse minus margin minus the other load on the busiest phase.
+                        Example: 16 A circuit fuse, 2 A margin and 10 A of other load leaves 4 A, which is too little to charge (minimum 6 A).
                     </p>
                     <div class="my-1">
                         <label><input type="checkbox" name="gepe" value="true" bind:checked={configuration.ge.pe} class="rounded mb-1"/> Limit hourly average grid power</label>

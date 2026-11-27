@@ -50,7 +50,8 @@
         1: "Main fuse",
         2: "Hourly average",
         3: "Charger maximum",
-        4: "Meter data unavailable"
+        4: "Meter data unavailable",
+        5: "Charger circuit fuse"
     };
     const chargerErrors = {
         1: "AC residual current detected",
@@ -160,7 +161,14 @@
                     <span class="w-12 text-right">{meterOk ? Number(headroom[i]).toFixed(1) + " A" : "—"}</span>
                 </div>
             {/each}
-            <div class="text-xs text-gray-500">{t.budget_help ?? `Room per phase under the ${charger.mf} A main fuse after margin and other load. Solid mark: 6 A minimum, dashed: our max.`}</div>
+            <div class="text-xs text-gray-500">
+                {#if charger.cf > 0 && charger.cf < charger.hm}
+                    {t.budget_help_circuit ?? `Room per phase under the ${charger.cf} A charger circuit fuse (main fuse ${charger.hm} A), after margin and all other load.`}
+                {:else}
+                    {t.budget_help ?? `Room per phase under the ${charger.mf} A main fuse, after margin and other load.`}
+                {/if}
+                {t.budget_marks ?? "Solid mark: 6 A minimum, dashed: our max."}
+            </div>
         </div>
 
         <div class="grid grid-cols-2 gap-x-4 gap-y-3">
