@@ -151,6 +151,7 @@ private:
     int16_t lastError = 0;
     uint8_t currentLimit = 0;
     uint8_t safeCurrent = 0;
+    uint8_t mainSafeCurrent = 0;
     uint8_t mainFuse = 0;
     uint8_t effectiveFuse = 0;
     bool circuitBinding = false;
@@ -182,6 +183,7 @@ private:
     uint8_t reportedPhaseCount = 0;
     bool chargeAllowed = false;
     bool belowMinimum = false;
+    bool loggedBelow = false;
     bool peakDataAvailable = false;
     bool seenInitialized = false;
     bool meterBad = false;

@@ -137,6 +137,7 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
     hourImport = 0;
     projectedHourPower = 0;
     bindingConstraint = 4; // meter unavailable
+    mainSafeCurrent = 0;
     available[0] = available[1] = available[2] = 0;
 
     if(meterOk) {
@@ -148,6 +149,14 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
             fuse, config.safetyMargin, config.maxCurrent
         );
         fuseCurrentLimit = calculation.limit;
+        mainSafeCurrent = calculation.limit;
+        if(circuitBinding && mainFuse > fuse) {
+            // Also record what the main fuse alone would allow, for diagnosis.
+            mainSafeCurrent = calculateLimit(
+                meterCurrent, latestChargerCurrent, config.phaseMap, activePhases,
+                mainFuse, config.safetyMargin, config.maxCurrent
+            ).limit;
+        }
         for(uint8_t i = 0; i < 3; i++) available[i] = calculation.available[i] > 0 ? calculation.available[i] : 0;
         bindingConstraint = fuseCurrentLimit < config.maxCurrent ? (circuitBinding ? 5 : 1) : 3;
 
@@ -191,8 +200,15 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
 
     safeCurrent = safe;
     bool below = safe < GoEPauseController::MIN_CURRENT;
-    if(below && !belowMinimum) log.add(GOE_EV_BELOW_MIN, safe);
-    else if(!below && belowMinimum) log.add(GOE_EV_RECOVERED, safe);
+    // Log with 1 A hysteresis so readings hovering around 6 A do not flood
+    // the log; the control logic itself still uses the exact threshold.
+    if(below && !loggedBelow) {
+        log.add(GOE_EV_BELOW_MIN, safe);
+        loggedBelow = true;
+    } else if(loggedBelow && safe >= GoEPauseController::MIN_CURRENT + 1) {
+        log.add(GOE_EV_RECOVERED, safe);
+        loggedBelow = false;
+    }
     belowMinimum = below;
 
     if(config.mode == GOE_MODE_MONITOR) {
@@ -298,13 +314,15 @@ void GoECharger::noteOwnForce(uint8_t value) {
 void GoECharger::writeSnapshot(uint64_t now, AmsData& meter, bool force) {
     bool connected = carState >= 2 && carState <= 5;
     if(!force && !(connected || pause.ownsPause())) return;
-    if(!force && lastSnapshot != 0 && now - lastSnapshot < 300000) return;
+    // Denser while actually charging, when heating and car overlap matters.
+    uint32_t interval = carState == 2 ? 120000 : 300000;
+    if(!force && lastSnapshot != 0 && now - lastSnapshot < interval) return;
     lastSnapshot = now;
 
     char info[160];
     snprintf_P(info, sizeof(info),
-        PSTR("mode=%u car=%u ms=%u frc=%u amp=%u tcl=%u safe=%u fuse=%u hour=%u meter=%.1f/%.1f/%.1f charger=%.1f/%.1f/%.1f p=%.0f"),
-        config.mode, carState, modelStatus, forceState, requestedCurrent, currentLimit, safeCurrent,
+        PSTR("mode=%u car=%u ms=%u frc=%u amp=%u tcl=%u safe=%u safe_main=%u fuse=%u hour=%u meter=%.1f/%.1f/%.1f charger=%.1f/%.1f/%.1f p=%.0f"),
+        config.mode, carState, modelStatus, forceState, requestedCurrent, currentLimit, safeCurrent, mainSafeCurrent,
         fuseCurrentLimit, peakCurrentLimit,
         meter.getL1Current(), meter.getL2Current(), meter.getL3Current(),
         chargerCurrent[0], chargerCurrent[1], chargerCurrent[2], chargerPower);
