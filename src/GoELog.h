@@ -29,6 +29,7 @@
 #define GOE_EV_WRITE_FAILED  17  // a=error, b=frc requested (-1 = limit only)
 #define GOE_EV_CAR_DONE      18  // car stopped drawing although allowed (target SoC, car schedule): a=session Wh/100
 #define GOE_EV_REASON        19  // go-e modelStatus changed: a=old, b=new
+#define GOE_EV_OVER_MAX      20  // charger setting/effective current above our max: a=amp, b=effective
 
 struct GoEEvent {
     uint32_t time;   // epoch seconds, 0 if clock not set

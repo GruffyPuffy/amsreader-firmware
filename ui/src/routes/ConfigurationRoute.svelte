@@ -892,7 +892,7 @@
                     </div>
                     <div class="my-1 grid grid-cols-2 gap-2">
                         <label>
-                            Maximum current
+                            Maximum current (our cap)
                             <span class="flex"><input name="gem" bind:value={configuration.ge.m} type="number" min="6" max="32" class="in-f tr w-full"/><span class="in-post">A</span></span>
                         </label>
                         <label>

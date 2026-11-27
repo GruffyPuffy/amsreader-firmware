@@ -926,7 +926,7 @@ static void normalizeGoEChargerConfig(GoEChargerConfig& config) {
 		}
 	}
 	if(config.port == 0) config.port = 80;
-	if(config.maxCurrent < 6 || config.maxCurrent > 32) config.maxCurrent = 16;
+	if(config.maxCurrent < 6 || config.maxCurrent > 32) config.maxCurrent = 12;
 	if(config.safetyMargin > 10) config.safetyMargin = 2;
 	if(config.updateInterval < 2 || config.updateInterval > 60) config.updateInterval = 5;
 	if(config.meterTimeout < 10 || config.meterTimeout > 120) config.meterTimeout = 30;
@@ -981,7 +981,7 @@ bool AmsConfiguration::setGoEChargerConfig(GoEChargerConfig& config) {
 void AmsConfiguration::clearGoEChargerConfig(GoEChargerConfig& config) {
 	memset(&config, 0, sizeof(config));
 	config.port = 80;
-	config.maxCurrent = 16;
+	config.maxCurrent = 12;
 	config.safetyMargin = 2;
 	config.updateInterval = 5;
 	config.meterTimeout = 30;

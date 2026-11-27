@@ -111,6 +111,11 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
     trackChanges(newForceState);
     for(uint8_t i = 0; i < 3; i++) chargerCurrent[i] = latestChargerCurrent[i];
     detectCarDone(now);
+    // The app/Tibber may raise the charger's own setting above our maximum.
+    // In Limit/Pause mode our tcl still caps it; in Monitor mode it does not.
+    bool over = requestedCurrent > config.maxCurrent || allowedCurrent > config.maxCurrent;
+    if(over && !overMax) log.add(GOE_EV_OVER_MAX, requestedCurrent, allowedCurrent);
+    overMax = over;
     bool snapshotNow = firstRead || previousCar != carState;
     if(meterOk) lastMeterReading = meterReading;
 

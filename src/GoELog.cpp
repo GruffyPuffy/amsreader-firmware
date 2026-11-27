@@ -11,7 +11,7 @@
 static const char* const EVENT_NAMES[] = {
     "unknown", "start", "force", "amp", "car", "pause", "resume", "override",
     "suspend", "unsuspend", "below_min", "recovered", "charger_lost",
-    "charger_ok", "meter_bad", "charger_error", "release", "write_failed", "car_done", "reason"
+    "charger_ok", "meter_bad", "charger_error", "release", "write_failed", "car_done", "reason", "over_max"
 };
 
 const char* GoELog::name(uint8_t code) {
@@ -55,6 +55,9 @@ void GoELog::add(uint8_t code, int16_t a, int16_t b) {
         case GOE_EV_OVERRIDE:
         case GOE_EV_RELEASE:
             snprintf_P(info, sizeof(info), PSTR("frc=%d"), a);
+            break;
+        case GOE_EV_OVER_MAX:
+            snprintf_P(info, sizeof(info), PSTR("amp=%dA effective=%dA"), a, b);
             break;
         case GOE_EV_CAR_DONE:
             snprintf_P(info, sizeof(info), PSTR("session=%.1fkWh"), a / 10.0f);

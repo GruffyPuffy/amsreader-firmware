@@ -61,7 +61,7 @@ void test_goe_config_defaults_and_normalizes(void) {
     TEST_ASSERT_TRUE(configuration.getGoEChargerConfig(goe));
     TEST_ASSERT_FALSE(goe.enabled);
     TEST_ASSERT_EQUAL_UINT16(80, goe.port);
-    TEST_ASSERT_EQUAL_UINT8(16, goe.maxCurrent);
+    TEST_ASSERT_EQUAL_UINT8(12, goe.maxCurrent);
     TEST_ASSERT_EQUAL_UINT8(2, goe.safetyMargin);
     TEST_ASSERT_EQUAL_UINT8(GOE_MODE_LIMIT, goe.mode);
     TEST_ASSERT_FALSE(goe.peakLimitEnabled);
@@ -83,7 +83,7 @@ void test_goe_config_defaults_and_normalizes(void) {
     TEST_ASSERT_TRUE(saved.enabled);
     TEST_ASSERT_EQUAL_STRING("charger.local", saved.host);
     TEST_ASSERT_EQUAL_UINT16(80, saved.port);
-    TEST_ASSERT_EQUAL_UINT8(16, saved.maxCurrent);
+    TEST_ASSERT_EQUAL_UINT8(12, saved.maxCurrent);
     TEST_ASSERT_EQUAL_UINT8(GOE_MODE_PAUSE, saved.mode);
     TEST_ASSERT_TRUE(saved.peakLimitEnabled);
     TEST_ASSERT_EQUAL_UINT16(7500, saved.peakLimit);

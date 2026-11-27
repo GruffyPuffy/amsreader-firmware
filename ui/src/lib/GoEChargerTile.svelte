@@ -95,6 +95,7 @@
             case 17: return `Command to charger failed (${a})`;
             case 18: return `Car stopped by itself (target SoC/schedule), ${(a / 10).toFixed(1)} kWh this session`;
             case 19: return `Charger reason: ${reason(a)} → ${reason(b)}`;
+            case 20: return `Charger allows more than our max: setting ${a} A, effective ${b} A`;
         }
         return `Event ${code}`;
     }
@@ -156,7 +157,7 @@
                     {/if}
                 </div>
                 <div class="text-xs text-gray-500">
-                    {t.app_setting ?? "Charger setting"} {charger.amp} A · {t.max ?? "max"} {charger.ama} A
+                    {t.app_setting ?? "Charger setting"} <span class:text-yellow-600={charger.amp > charger.mx}>{charger.amp} A</span> · {t.our_max ?? "our max"} {charger.mx} A
                 </div>
                 <div class="text-xs text-gray-500">{t.active_constraint ?? "Limited by"}: {activeConstraint}</div>
             </div>
@@ -216,6 +217,15 @@
         {#if charger.ce}
             <div class="bd-red mt-2">
                 {t.charger_error ?? "Charger error"}: {t.errors?.[charger.ce] ?? chargerErrors[charger.ce] ?? charger.ce}
+            </div>
+        {/if}
+        {#if charger.om}
+            <div class="bd-yellow mt-2">
+                {#if charger.mode == 2}
+                    {t.over_max_monitor ?? `The app/Tibber allows ${Math.max(charger.amp, charger.a)} A, above your max of ${charger.mx} A. Monitor mode does not cap it.`}
+                {:else}
+                    {t.over_max ?? `The app/Tibber set ${charger.amp} A, above your max of ${charger.mx} A. Capped by amsleser.`}
+                {/if}
             </div>
         {/if}
         {#if charger.su}

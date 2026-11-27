@@ -46,6 +46,8 @@ public:
     uint8_t getCarState() const { return carState; }
     uint8_t getModelStatus() const { return modelStatus; }
     bool isCarDone() const { return carDone; }
+    bool isOverMax() const { return overMax; }
+    uint8_t getMaxCurrent() const { return config.maxCurrent; }
     uint8_t getChargerError() const { return chargerError; }
     uint8_t getAllowedCurrent() const { return allowedCurrent; }
     uint8_t getRequestedCurrent() const { return requestedCurrent; }
@@ -152,6 +154,7 @@ private:
     uint8_t carState = 0;
     uint8_t modelStatus = 0;
     bool carDone = false;
+    bool overMax = false;
     uint64_t idleSince = 0;
     uint8_t chargerError = 0;
     uint8_t allowedCurrent = 0;
