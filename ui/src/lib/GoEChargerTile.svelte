@@ -119,6 +119,14 @@
     $: cableConnected = charger?.car >= 2 && charger?.car <= 5;
     $: activeConstraint = t.constraints?.[charger?.bc] ?? constraints[charger?.bc] ?? "—";
     $: events = charger?.ev ?? [];
+
+    // Charging budget: headroom per phase (fuse - margin - other load).
+    $: headroom = charger?.av ?? [0, 0, 0];
+    $: scale = Math.max(charger?.mf || 20, charger?.mx || 12, 1);
+    $: meterOk = charger?.bc != 4;
+    function pct(a) { return Math.max(0, Math.min(100, a / scale * 100)); }
+    function level(a) { return a < 6 ? "bg-red-500" : a < 8 ? "bg-yellow-500" : "bg-green-600"; }
+    function levelText(a) { return a < 6 ? "text-red-500" : a < 8 ? "text-yellow-600" : "text-green-600"; }
 </script>
 
 {#if charger}
@@ -129,6 +137,30 @@
                 <span class="bd-off">{t.modes?.[charger.mode] ?? modes[charger.mode]}</span>
                 <span class={stateClass}>{operatingState}</span>
             </span>
+        </div>
+
+        <div class="mb-3">
+            <div class="flex items-baseline justify-between">
+                <span class="text-xs text-gray-500">{t.budget ?? "Charging budget now"}</span>
+                {#if meterOk}
+                    <span><strong class="text-lg {levelText(charger.safe)}">{charger.safe} A</strong>
+                    <span class="text-xs text-gray-500">{charger.safe < 6 ? (t.too_low ?? "too low to charge") : `${t.of_max ?? "of max"} ${charger.mx} A`}</span></span>
+                {:else}
+                    <span class="text-xs text-yellow-600">{t.no_meter ?? "No meter data"}</span>
+                {/if}
+            </div>
+            {#each [0,1,2] as i}
+                <div class="flex items-center gap-2 text-xs">
+                    <span class="w-5 text-gray-500">L{i + 1}</span>
+                    <div class="relative flex-1 h-2.5 rounded bg-gray-200 dark:bg-gray-700">
+                        <div class="absolute left-0 top-0 h-full rounded {level(headroom[i])}" style="width:{pct(headroom[i])}%"></div>
+                        <div class="absolute -top-0.5 h-3.5 border-l-2 border-gray-500" style="left:{pct(6)}%" title="6 A minimum"></div>
+                        <div class="absolute -top-0.5 h-3.5 border-l-2 border-dashed border-gray-400" style="left:{pct(charger.mx)}%" title="Our max"></div>
+                    </div>
+                    <span class="w-12 text-right">{meterOk ? Number(headroom[i]).toFixed(1) + " A" : "—"}</span>
+                </div>
+            {/each}
+            <div class="text-xs text-gray-500">{t.budget_help ?? `Room per phase under the ${charger.mf} A main fuse after margin and other load. Solid mark: 6 A minimum, dashed: our max.`}</div>
         </div>
 
         <div class="grid grid-cols-2 gap-x-4 gap-y-3">
@@ -142,7 +174,7 @@
                 </div>
                 <div class="text-xs text-gray-500 whitespace-nowrap">
                     {Number(voltages[0]).toFixed(0)}/{Number(voltages[1]).toFixed(0)}/{Number(voltages[2]).toFixed(0)} V
-                    · {charger.pnp || "?"}-{t.phase ?? "phase"} ({phaseModes[charger.psm] ?? charger.psm})
+                    {#if charger.pnp}· {charger.pnp}-{t.phase ?? "phase"}{/if} ({t.phase_switch ?? "switching"} {phaseModes[charger.psm] ?? charger.psm})
                 </div>
             </div>
 
@@ -151,7 +183,11 @@
                 <div class="text-xl"><strong>{charger.a || 0} A</strong> <span class="text-xs text-gray-500">{t.effective ?? "effective"}</span></div>
                 <div class="text-xs">
                     {#if charger.mode == 2}
-                        {t.would_limit ?? "Would limit to"} <strong>{Math.max(charger.safe, 6)} A</strong>
+                        {#if charger.safe < 6}
+                            {t.would_hold ?? "Would hold at"} <strong>6 A</strong> ({t.safe ?? "safe"} {charger.safe} A)
+                        {:else}
+                            {t.would_limit ?? "Would limit to"} <strong>{charger.safe} A</strong>
+                        {/if}
                     {:else}
                         {t.our_limit ?? "Our limit"} <strong>{charger.l || "—"} A</strong> · {t.safe ?? "safe"} {charger.safe} A
                     {/if}

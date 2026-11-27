@@ -80,6 +80,7 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
     if(lastAttempt != 0 && now - lastAttempt < ((uint64_t) config.updateInterval * 1000)) return;
     lastAttempt = now;
 
+    this->mainFuse = mainFuse > 255 ? 255 : mainFuse;
     bool meterOk = meterIsUsable(meter, mainFuse, now);
     int16_t meterError = meterOk ? 0 : lastError;
     if(!meterOk && !meterBad) log.add(GOE_EV_METER_BAD, meterError);
@@ -126,6 +127,7 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
     hourImport = 0;
     projectedHourPower = 0;
     bindingConstraint = 4; // meter unavailable
+    available[0] = available[1] = available[2] = 0;
 
     if(meterOk) {
         float meterCurrent[3] = {
@@ -136,6 +138,7 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
             mainFuse, config.safetyMargin, config.maxCurrent
         );
         fuseCurrentLimit = calculation.limit;
+        for(uint8_t i = 0; i < 3; i++) available[i] = calculation.available[i] > 0 ? calculation.available[i] : 0;
         bindingConstraint = fuseCurrentLimit < config.maxCurrent ? 1 : 3;
 
         if(config.peakLimitEnabled && accounting != NULL) {

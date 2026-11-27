@@ -193,10 +193,12 @@ String AmsJsonGenerator::generateServicesJson(const ServiceStatusContext& ctx) {
 #if defined(GOE_CHARGER)
 size_t AmsJsonGenerator::generateGoEChargerJson(GoECharger* charger, char* buf, size_t size) {
     if(charger == NULL) return snprintf_P(buf, size, PSTR("null"));
-    int pos = snprintf_P(buf, size, PSTR("{\"mode\":%u,\"l\":%u,\"safe\":%u,\"a\":%u,\"amp\":%u,\"ama\":%u,\"c\":[%.1f,%.1f,%.1f],\"u\":[%.0f,%.0f,%.0f],\"pw\":%.0f,\"frc\":%u,\"fu\":%s,\"op\":%s,\"su\":%s,\"b\":%s,\"car\":%u,\"ms\":%u,\"done\":%s,\"mx\":%u,\"om\":%s,\"ce\":%u,\"alw\":%s,\"cl\":%u,\"cus\":%u,\"wh\":%.1f,\"pnp\":%u,\"psm\":%u,\"tmp\":%.1f,\"pe\":%s,\"pa\":%s,\"pt\":%u,\"pl\":%u,\"fl\":%u,\"hl\":%.3f,\"pp\":%u,\"bc\":%u,\"err\":%d,\"ev\":["),
+    int pos = snprintf_P(buf, size, PSTR("{\"mode\":%u,\"l\":%u,\"safe\":%u,\"av\":[%.1f,%.1f,%.1f],\"mf\":%u,\"a\":%u,\"amp\":%u,\"ama\":%u,\"c\":[%.1f,%.1f,%.1f],\"u\":[%.0f,%.0f,%.0f],\"pw\":%.0f,\"frc\":%u,\"fu\":%s,\"op\":%s,\"su\":%s,\"b\":%s,\"car\":%u,\"ms\":%u,\"done\":%s,\"mx\":%u,\"om\":%s,\"ce\":%u,\"alw\":%s,\"cl\":%u,\"cus\":%u,\"wh\":%.1f,\"pnp\":%u,\"psm\":%u,\"tmp\":%.1f,\"pe\":%s,\"pa\":%s,\"pt\":%u,\"pl\":%u,\"fl\":%u,\"hl\":%.3f,\"pp\":%u,\"bc\":%u,\"err\":%d,\"ev\":["),
         charger->getMode(),
         charger->getCurrentLimit(),
         charger->getSafeCurrent(),
+        charger->getAvailable(0), charger->getAvailable(1), charger->getAvailable(2),
+        charger->getMainFuse(),
         charger->getAllowedCurrent(),
         charger->getRequestedCurrent(),
         charger->getAbsoluteMaxCurrent(),

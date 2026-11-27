@@ -240,6 +240,17 @@ void test_goe_pause_overrides_spread_over_more_than_an_hour_do_not_suspend(void)
     TEST_ASSERT_FALSE(c.isSuspended());
 }
 
+void test_goe_balancer_reports_headroom_for_inactive_phases(void) {
+    const float meter[3] = { 20.0f, 7.0f, 12.0f };
+    const float charger[3] = { 6.0f, 0.0f, 0.0f };
+    const uint8_t mapping[3] = { 0, 1, 2 };
+    GoELoadCalculation result = GoECharger::calculateLimit(meter, charger, mapping, 0x01, 20, 2, 12);
+    TEST_ASSERT_EQUAL_UINT8(4, result.limit);                 // only L1 binds: 20-2-14
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 4.0f, result.available[0]);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 11.0f, result.available[1]);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 6.0f, result.available[2]);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unchanged_network_config_does_not_mark_network_changed);
@@ -258,5 +269,6 @@ int main(void) {
     RUN_TEST(test_goe_pause_gives_up_ownership_when_overridden);
     RUN_TEST(test_goe_pause_suspends_after_repeated_fights);
     RUN_TEST(test_goe_pause_overrides_spread_over_more_than_an_hour_do_not_suspend);
+    RUN_TEST(test_goe_balancer_reports_headroom_for_inactive_phases);
     return UNITY_END();
 }

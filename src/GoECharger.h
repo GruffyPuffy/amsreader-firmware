@@ -36,6 +36,7 @@ public:
     uint64_t getLastUpdate() const { return lastUpdate; }
     uint8_t getCurrentLimit() const { return currentLimit; }
     uint8_t getSafeCurrent() const { return safeCurrent; }
+    float getAvailable(uint8_t phase) const { return phase < 3 ? available[phase] : 0; }
     float getChargerCurrent(uint8_t phase) const { return phase < 3 ? chargerCurrent[phase] : 0; }
     float getChargerVoltage(uint8_t phase) const { return phase < 3 ? chargerVoltage[phase] : 0; }
     float getChargerPower() const { return chargerPower; }
@@ -48,6 +49,8 @@ public:
     bool isCarDone() const { return carDone; }
     bool isOverMax() const { return overMax; }
     uint8_t getMaxCurrent() const { return config.maxCurrent; }
+    uint8_t getMainFuse() const { return mainFuse; }
+    uint8_t getSafetyMargin() const { return config.safetyMargin; }
     uint8_t getChargerError() const { return chargerError; }
     uint8_t getAllowedCurrent() const { return allowedCurrent; }
     uint8_t getRequestedCurrent() const { return requestedCurrent; }
@@ -84,12 +87,14 @@ public:
         if(activePhases == 0) activePhases = 0x07; // Conservative before charging starts.
 
         for(uint8_t chargerPhase = 0; chargerPhase < 3; chargerPhase++) {
-            if((activePhases & (1 << chargerPhase)) == 0) continue;
             uint8_t meterPhase = phaseMap[chargerPhase];
             float otherLoad = meterCurrent[meterPhase] - chargerCurrent[chargerPhase];
             if(otherLoad < 0) otherLoad = 0;
             float available = ((float) mainFuse) - safetyMargin - otherLoad;
+            // Reported for every phase so the UI can show headroom even on
+            // phases the car is not using; only active phases bind the limit.
             result.available[chargerPhase] = available;
+            if((activePhases & (1 << chargerPhase)) == 0) continue;
             int candidate = (int) floorf(available + 0.001f);
             if(candidate < 0) candidate = 0;
             if(candidate < result.limit) result.limit = candidate;
@@ -144,10 +149,12 @@ private:
     int16_t lastError = 0;
     uint8_t currentLimit = 0;
     uint8_t safeCurrent = 0;
+    uint8_t mainFuse = 0;
     uint8_t fuseCurrentLimit = 0;
     uint8_t peakCurrentLimit = 0;
     uint8_t bindingConstraint = 0;
     float chargerCurrent[3] = { 0, 0, 0 };
+    float available[3] = { 0, 0, 0 };
     float chargerVoltage[3] = { 0, 0, 0 };
     uint8_t forceState = 0;
     bool forceByUs = false;
