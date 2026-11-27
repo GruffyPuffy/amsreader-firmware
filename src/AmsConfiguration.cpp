@@ -931,6 +931,7 @@ static void normalizeGoEChargerConfig(GoEChargerConfig& config) {
 	if(config.updateInterval < 2 || config.updateInterval > 60) config.updateInterval = 5;
 	if(config.meterTimeout < 10 || config.meterTimeout > 120) config.meterTimeout = 30;
 	if(config.peakLimit < 1000 || config.peakLimit > 50000) config.peakLimit = 8000;
+	if(config.mode > GOE_MODE_MONITOR) config.mode = GOE_MODE_LIMIT;
 	if(!validGoEPhaseMap(config.phaseMap)) {
 		config.phaseMap[0] = 0;
 		config.phaseMap[1] = 1;
@@ -966,7 +967,7 @@ bool AmsConfiguration::setGoEChargerConfig(GoEChargerConfig& config) {
 		goeChanged |= config.safetyMargin != existing.safetyMargin;
 		goeChanged |= config.updateInterval != existing.updateInterval;
 		goeChanged |= config.meterTimeout != existing.meterTimeout;
-		goeChanged |= config.pauseBelowMinimum != existing.pauseBelowMinimum;
+		goeChanged |= config.mode != existing.mode;
 		goeChanged |= config.peakLimitEnabled != existing.peakLimitEnabled;
 		goeChanged |= config.peakLimit != existing.peakLimit;
 		goeChanged |= memcmp(config.phaseMap, existing.phaseMap, sizeof(config.phaseMap)) != 0;
@@ -984,7 +985,7 @@ void AmsConfiguration::clearGoEChargerConfig(GoEChargerConfig& config) {
 	config.safetyMargin = 2;
 	config.updateInterval = 5;
 	config.meterTimeout = 30;
-	config.pauseBelowMinimum = true;
+	config.mode = GOE_MODE_LIMIT;
 	config.peakLimitEnabled = false;
 	config.peakLimit = 8000;
 	config.phaseMap[0] = 0;

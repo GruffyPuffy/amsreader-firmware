@@ -2,7 +2,19 @@
     export let charger = null;
     export let translations = {};
 
+    let showEvents = false;
+
+    $: t = translations.status?.goe ?? {};
     $: currents = charger?.c ?? [0, 0, 0];
+    $: voltages = charger?.u ?? [0, 0, 0];
+
+    const modes = { 0: "Limit current", 1: "Limit + pause", 2: "Monitor only" };
+    const forceStates = { 0: "Neutral", 1: "Off", 2: "On" };
+    const forceHelp = {
+        0: "charger/app decides",
+        1: "charging blocked",
+        2: "charging forced on"
+    };
     const carStates = {
         0: "Unknown",
         1: "No vehicle connected",
@@ -18,6 +30,13 @@
         3: "Locked",
         4: "Lock failed",
         5: "Unlocked after power loss"
+    };
+    const phaseModes = { 0: "auto", 1: "forced 1-phase", 2: "forced 3-phase" };
+    const constraints = {
+        1: "Main fuse",
+        2: "Hourly average",
+        3: "Charger maximum",
+        4: "Meter data unavailable"
     };
     const chargerErrors = {
         1: "AC residual current detected",
@@ -37,99 +56,176 @@
         15: "Cable lock stuck open",
         16: "Cable lock stuck locked"
     };
-    $: operatingState = charger?.p
-        ? (translations.status?.goe?.paused ?? "Paused (external or fuse protection)")
-        : (translations.status?.goe?.car_state?.[charger?.car]
-            ?? carStates[charger?.car]
-            ?? carStates[0]);
+
+    function force(v) { return t.force?.[v] ?? forceStates[v] ?? v; }
+    function car(v) { return t.car_state?.[v] ?? carStates[v] ?? carStates[0]; }
+
+    function eventText(code, a, b) {
+        switch(code) {
+            case 1: return `Started (${modes[a] ?? a})`;
+            case 2: return `Start/stop changed externally: ${force(a)} → ${force(b)}`;
+            case 3: return `Charger current setting changed: ${a} → ${b} A`;
+            case 4: return `Car: ${car(a)} → ${car(b)}`;
+            case 5: return `Paused by amsleser (safe ${a} A)`;
+            case 6: return `Resumed by amsleser (${force(b)})`;
+            case 7: return `Our pause was overridden (now ${force(a)})`;
+            case 8: return "Pausing suspended for 1 h after repeated overrides";
+            case 9: return "Pausing allowed again";
+            case 10: return `Safe current below 6 A (${a} A)`;
+            case 11: return `Safe current back to ${a} A`;
+            case 12: return `Charger not reachable (${a})`;
+            case 13: return "Charger reachable again";
+            case 14: return `Meter data unusable (${a})`;
+            case 15: return `Charger error: ${chargerErrors[a] ?? a}`;
+            case 16: return `Pause handed back (${force(a)})`;
+            case 17: return `Command to charger failed (${a})`;
+        }
+        return `Event ${code}`;
+    }
+
+    function eventTime(e) {
+        if(e[0] > 0) {
+            const d = new Date(e[0] * 1000);
+            const today = new Date().toDateString() == d.toDateString();
+            return (today ? "" : d.toLocaleDateString([], { day: "2-digit", month: "2-digit" }) + " ")
+                + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        }
+        return "up " + Math.round(e[1] / 60) + "m";
+    }
+
+    $: operatingState = charger?.frc == 1
+        ? (charger?.op ? (t.paused_by_us ?? "Paused by amsleser") : (t.paused_external ?? "Blocked (app/Tibber)"))
+        : car(charger?.car);
+    $: stateClass = charger?.frc == 1 ? "bd-yellow" : (charger?.car == 2 ? "bd-on" : "bd-off");
     $: cableConnected = charger?.car >= 2 && charger?.car <= 5;
-    const constraints = {
-        1: "Main fuse",
-        2: "Hourly average",
-        3: "Charger maximum"
-    };
-    $: activeConstraint = translations.status?.goe?.constraints?.[charger?.bc]
-        ?? constraints[charger?.bc]
-        ?? "Unknown";
+    $: activeConstraint = t.constraints?.[charger?.bc] ?? constraints[charger?.bc] ?? "—";
+    $: events = charger?.ev ?? [];
 </script>
 
 {#if charger}
     <div class="cnt">
-        <div class="flex items-center justify-between gap-3 mb-3">
-            <strong class="text-sm">{translations.status?.goe?.title ?? "EV charging"}</strong>
-            <span class="bd-on">{operatingState}</span>
+        <div class="flex items-center justify-between gap-2 mb-2">
+            <strong class="text-sm">{t.title ?? "EV charging"}</strong>
+            <span class="flex gap-1">
+                <span class="bd-off">{t.modes?.[charger.mode] ?? modes[charger.mode]}</span>
+                <span class={stateClass}>{operatingState}</span>
+            </span>
         </div>
 
         <div class="grid grid-cols-2 gap-x-4 gap-y-3">
             <div>
-                <div class="text-xs text-gray-500">{translations.status?.goe?.allowed ?? "Allowed current"}</div>
-                <div class="text-xl"><strong>{charger.a || 0} A</strong></div>
-                <div class="text-xs text-gray-500">
-                    {translations.status?.goe?.balancer_limit ?? "Balancer limit"}: {charger.l || 0} A
+                <div class="text-xs text-gray-500">{t.charging ?? "Charging"}</div>
+                <div class="text-xl"><strong>{(Number(charger.pw || 0) / 1000).toFixed(1)} kW</strong></div>
+                <div class="text-xs whitespace-nowrap">
+                    {#each [0,1,2] as i}
+                        <span class="mr-2">L{i + 1} <strong>{Number(currents[i]).toFixed(1)}</strong> A</span>
+                    {/each}
+                </div>
+                <div class="text-xs text-gray-500 whitespace-nowrap">
+                    {Number(voltages[0]).toFixed(0)}/{Number(voltages[1]).toFixed(0)}/{Number(voltages[2]).toFixed(0)} V
+                    · {charger.pnp || "?"}-{t.phase ?? "phase"} ({phaseModes[charger.psm] ?? charger.psm})
                 </div>
             </div>
 
             <div>
-                <div class="text-xs text-gray-500">{translations.status?.goe?.actual ?? "Charger current"}</div>
-                <div class="whitespace-nowrap">L1 <strong>{Number(currents[0]).toFixed(1)}</strong> A</div>
-                <div class="whitespace-nowrap">L2 <strong>{Number(currents[1]).toFixed(1)}</strong> A</div>
-                <div class="whitespace-nowrap">L3 <strong>{Number(currents[2]).toFixed(1)}</strong> A</div>
-            </div>
-
-            <div>
-                <div class="text-xs text-gray-500">{translations.status?.goe?.active_constraint ?? "Active limit"}</div>
-                <div>{activeConstraint}</div>
-                <div class="text-xs text-gray-500">
-                    {translations.status?.goe?.fuse_limit ?? "Fuse"}: {charger.fl || 0} A
-                    {#if charger.pe && charger.pa}
-                        · {translations.status?.goe?.peak_limit ?? "Hour"}: {charger.pl || 0} A
+                <div class="text-xs text-gray-500">{t.limits ?? "Current per phase"}</div>
+                <div class="text-xl"><strong>{charger.a || 0} A</strong> <span class="text-xs text-gray-500">{t.effective ?? "effective"}</span></div>
+                <div class="text-xs">
+                    {#if charger.mode == 2}
+                        {t.would_limit ?? "Would limit to"} <strong>{Math.max(charger.safe, 6)} A</strong>
+                    {:else}
+                        {t.our_limit ?? "Our limit"} <strong>{charger.l || "—"} A</strong> · {t.safe ?? "safe"} {charger.safe} A
                     {/if}
                 </div>
+                <div class="text-xs text-gray-500">
+                    {t.app_setting ?? "Charger setting"} {charger.amp} A · {t.max ?? "max"} {charger.ama} A
+                </div>
+                <div class="text-xs text-gray-500">{t.active_constraint ?? "Limited by"}: {activeConstraint}</div>
             </div>
 
             <div>
-                <div class="text-xs text-gray-500">{translations.status?.goe?.cable ?? "Cable"}</div>
+                <div class="text-xs text-gray-500">{t.start_stop ?? "Start/stop"}</div>
                 <div>
-                    {cableConnected ? (translations.status?.goe?.connected ?? "Connected") : (translations.status?.goe?.disconnected ?? "Not connected")}
+                    <strong>{force(charger.frc)}</strong>
+                    <span class="text-xs text-gray-500">({t.force_help?.[charger.frc] ?? forceHelp[charger.frc]})</span>
+                </div>
+                <div class="text-xs text-gray-500">
+                    {#if charger.frc != 0}
+                        {t.set_by ?? "Set by"}: {charger.fu ? "amsleser" : (t.external ?? "app/Tibber/button")}
+                    {/if}
+                </div>
+                {#if charger.op}
+                    <div class="text-xs text-yellow-600">{t.resumes ?? "Resumes automatically when there is room"}</div>
+                {/if}
+            </div>
+
+            <div>
+                <div class="text-xs text-gray-500">{t.cable ?? "Car / cable"}</div>
+                <div>
+                    {cableConnected ? (t.connected ?? "Connected") : (t.disconnected ?? "Not connected")}
                     {#if charger.cl > 0}<span class="text-xs text-gray-500">({charger.cl} A)</span>{/if}
                 </div>
                 <div class="text-xs text-gray-500">
-                    {translations.status?.goe?.lock ?? "Lock"}: {translations.status?.goe?.lock_state?.[charger.cus] ?? lockStates[charger.cus] ?? lockStates[0]}
+                    {t.lock ?? "Lock"}: {t.lock_state?.[charger.cus] ?? lockStates[charger.cus] ?? lockStates[0]}
+                    {#if charger.tmp > 0} · {Number(charger.tmp).toFixed(0)} °C{/if}
                 </div>
                 {#if cableConnected}
                     <div class="text-xs text-gray-500">
-                        {translations.status?.goe?.permission ?? "Charging permitted"}: {charger.alw ? (translations.yes ?? "Yes") : (translations.no ?? "No")}
+                        {t.permission ?? "Charging permitted"}: {charger.alw ? (translations.yes ?? "Yes") : (translations.no ?? "No")}
                     </div>
                 {/if}
             </div>
         </div>
 
         {#if charger.wh > 0 || charger.pe}
-            <div class="mt-3 pt-2 border-t border-gray-300 dark:border-gray-600 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
+            <div class="mt-2 pt-2 border-t border-gray-300 dark:border-gray-600 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
                 {#if charger.wh > 0}
-                    <span>{translations.status?.goe?.session_energy ?? "Since connected"}: <strong>{(charger.wh / 1000).toFixed(2)} kWh</strong></span>
+                    <span>{t.session_energy ?? "Since connected"}: <strong>{(charger.wh / 1000).toFixed(2)} kWh</strong></span>
                 {/if}
                 {#if charger.pe}
-                    <span>{translations.status?.goe?.target ?? "Hourly target"}: <strong>{(Number(charger.pt) / 1000).toFixed(1)} kW</strong></span>
+                    <span>{t.target ?? "Hourly target"}: <strong>{(Number(charger.pt) / 1000).toFixed(1)} kW</strong></span>
                     {#if charger.pa}
-                        <span>{translations.status?.goe?.imported_this_hour ?? "Imported this hour"}: <strong>{Number(charger.hl).toFixed(3)} kWh</strong></span>
-                        <span>{translations.status?.goe?.projected_average ?? "Projected average"}: <strong>{(Number(charger.pp) / 1000).toFixed(2)} kW</strong></span>
+                        <span>{t.imported_this_hour ?? "Imported this hour"}: <strong>{Number(charger.hl).toFixed(3)} kWh</strong></span>
+                        <span>{t.projected_average ?? "Projected average"}: <strong>{(Number(charger.pp) / 1000).toFixed(2)} kW</strong></span>
                     {:else}
-                        <span class="text-yellow-600">{translations.status?.goe?.peak_data_unavailable ?? "Hourly energy accounting is not available yet; only the fuse limit is active."}</span>
+                        <span class="text-yellow-600">{t.peak_data_unavailable ?? "Hourly energy accounting is not available yet; only the fuse limit is active."}</span>
                     {/if}
                 {/if}
             </div>
         {/if}
 
         {#if charger.ce}
-            <div class="bd-red mt-3">
-                {translations.status?.goe?.charger_error ?? "Charger error"}: {translations.status?.goe?.errors?.[charger.ce] ?? chargerErrors[charger.ce] ?? charger.ce}
+            <div class="bd-red mt-2">
+                {t.charger_error ?? "Charger error"}: {t.errors?.[charger.ce] ?? chargerErrors[charger.ce] ?? charger.ce}
             </div>
         {/if}
-        {#if charger.b && !charger.p && !charger.s}
-            <div class="bd-yellow mt-3">
-                {translations.status?.goe?.below_minimum ?? "Safe current is unavailable or below 6 A; charger held at 6 A because automatic safety stop is disabled."}
+        {#if charger.su}
+            <div class="bd-yellow mt-2">
+                {t.suspended ?? "Our pause was overridden repeatedly (app/Tibber). Pausing is suspended for an hour; the charger is held at 6 A instead."}
+            </div>
+        {:else if charger.b && charger.mode == 0 && charger.car == 2}
+            <div class="bd-yellow mt-2">
+                {t.below_minimum ?? "Safe current is below 6 A. The charger is held at 6 A (lowest possible) because this mode never stops charging."}
             </div>
         {/if}
+
+        <div class="mt-2 pt-2 border-t border-gray-300 dark:border-gray-600 text-xs">
+            <div class="flex justify-between">
+                <button type="button" class="text-gray-500 underline" on:click={() => showEvents = !showEvents}>
+                    {showEvents ? "▾" : "▸"} {t.events ?? "Recent events"} ({events.length})
+                </button>
+                <a href="goe-log.csv" class="text-gray-500 underline" download>{t.download_log ?? "Download log (CSV)"}</a>
+            </div>
+            {#if showEvents}
+                <table class="w-full mt-1">
+                    {#each events as e}
+                        <tr>
+                            <td class="text-gray-500 whitespace-nowrap pr-2 align-top">{eventTime(e)}</td>
+                            <td>{eventText(e[2], e[3], e[4])}</td>
+                        </tr>
+                    {/each}
+                </table>
+            {/if}
+        </div>
     </div>
 {/if}

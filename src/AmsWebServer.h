@@ -191,6 +191,11 @@ private:
 	void deleteFile(const char* path);
 
 	void configFileDownload();
+	#if defined(GOE_CHARGER)
+	void goeJson();
+	void goeLogDownload();
+	void goeLogClear();
+	#endif
 	void configFileUpload();
 	void configFilePost();
 	void factoryResetPost();

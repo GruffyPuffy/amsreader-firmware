@@ -10,6 +10,8 @@
 #include <math.h>
 #include "AmsConfiguration.h"
 #include "AmsData.h"
+#include "GoEPauseController.h"
+#include "GoELog.h"
 
 class EnergyAccounting;
 
@@ -24,23 +26,36 @@ public:
 
     void configure(const GoEChargerConfig& config);
     void loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accounting);
+    // Hands a pause we own back to the previous force state before the
+    // integration is disabled. The temporary limit expires on its own.
     void release();
 
     uint8_t getState() const;
+    uint8_t getMode() const { return config.mode; }
     int16_t getLastError() const { return lastError; }
     uint64_t getLastUpdate() const { return lastUpdate; }
     uint8_t getCurrentLimit() const { return currentLimit; }
+    uint8_t getSafeCurrent() const { return safeCurrent; }
     float getChargerCurrent(uint8_t phase) const { return phase < 3 ? chargerCurrent[phase] : 0; }
-    bool isPaused() const { return lastForceState == 1; }
+    float getChargerVoltage(uint8_t phase) const { return phase < 3 ? chargerVoltage[phase] : 0; }
+    float getChargerPower() const { return chargerPower; }
+    uint8_t getForceState() const { return forceState; }
+    bool isForceSetByUs() const { return forceByUs; }
+    bool ownsPause() const { return pause.ownsPause(); }
+    bool isPauseSuspended() const { return pause.isSuspended(); }
     uint8_t getCarState() const { return carState; }
     uint8_t getChargerError() const { return chargerError; }
     uint8_t getAllowedCurrent() const { return allowedCurrent; }
+    uint8_t getRequestedCurrent() const { return requestedCurrent; }
+    uint8_t getAbsoluteMaxCurrent() const { return absoluteMaxCurrent; }
     uint8_t getCableLimit() const { return cableLimit; }
     uint8_t getCableLockState() const { return cableLockState; }
+    uint8_t getPhaseCount() const { return reportedPhaseCount; }
+    uint8_t getPhaseSwitchMode() const { return phaseSwitchMode; }
+    float getTemperature() const { return temperature; }
     float getSessionEnergy() const { return sessionEnergy; }
     bool isChargeAllowed() const { return chargeAllowed; }
     bool isBelowMinimum() const { return belowMinimum; }
-    bool isSafetyStopEnabled() const { return config.pauseBelowMinimum; }
     bool isPeakLimitEnabled() const { return config.peakLimitEnabled; }
     bool isPeakDataAvailable() const { return peakDataAvailable; }
     uint16_t getConfiguredPeakLimit() const { return config.peakLimit; }
@@ -49,6 +64,7 @@ public:
     float getHourImport() const { return hourImport; }
     uint16_t getProjectedHourPower() const { return projectedHourPower; }
     uint8_t getBindingConstraint() const { return bindingConstraint; }
+    const GoELog& getLog() const { return log; }
 
     // Pure calculation kept public so its safety behaviour can be unit tested.
     static GoELoadCalculation calculateLimit(
@@ -102,28 +118,43 @@ public:
 
 private:
     bool readStatus(float chargerCurrent[3], uint8_t& activePhases, uint8_t& forceState);
-    bool setLimit(uint8_t limit, int8_t forceState);
+    bool setValues(int16_t limit, int8_t forceState);
     bool meterIsUsable(AmsData& meter, uint16_t mainFuse, uint64_t now);
-    void applyFailSafe();
+    void regulate(uint64_t now, uint8_t safe);
+    void trackChanges(uint8_t newForceState);
+    void noteOwnForce(uint8_t value);
+    void writeSnapshot(uint64_t now, AmsData& meter, bool force);
+    void savePauseState(uint8_t previousForce);
+    void clearPauseState();
 
     Print* debugger;
     GoEChargerConfig config = {};
+    GoEPauseController pause;
+    GoELog log;
     uint64_t lastAttempt = 0;
     uint64_t lastUpdate = 0;
     uint64_t lastMeterReading = 0;
     uint64_t lastCommand = 0;
+    uint64_t lastSnapshot = 0;
     int16_t lastError = 0;
     uint8_t currentLimit = 0;
+    uint8_t safeCurrent = 0;
     uint8_t fuseCurrentLimit = 0;
     uint8_t peakCurrentLimit = 0;
     uint8_t bindingConstraint = 0;
     float chargerCurrent[3] = { 0, 0, 0 };
-    uint8_t lastForceState = 0;
+    float chargerVoltage[3] = { 0, 0, 0 };
+    uint8_t forceState = 0;
+    bool forceByUs = false;
     uint8_t carState = 0;
     uint8_t chargerError = 0;
     uint8_t allowedCurrent = 0;
+    uint8_t requestedCurrent = 0;
+    uint8_t absoluteMaxCurrent = 0;
     uint8_t cableLimit = 0;
     uint8_t cableLockState = 0;
+    uint8_t phaseSwitchMode = 0;
+    float temperature = 0;
     float sessionEnergy = 0;
     float chargerPower = 0;
     float hourImport = 0;
@@ -132,5 +163,8 @@ private:
     bool chargeAllowed = false;
     bool belowMinimum = false;
     bool peakDataAvailable = false;
-    bool failSafeSent = false;
+    bool seenInitialized = false;
+    bool meterBad = false;
+    bool chargerLost = false;
+    bool limitWriteFailing = false;
 };

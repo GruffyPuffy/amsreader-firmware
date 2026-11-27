@@ -7,6 +7,7 @@
 
 #include "AmsConfiguration.h"
 #include "GoECharger.h"
+#include "GoEPauseController.h"
 
 void setUp(void) {
     EEPROM.reset();
@@ -62,14 +63,14 @@ void test_goe_config_defaults_and_normalizes(void) {
     TEST_ASSERT_EQUAL_UINT16(80, goe.port);
     TEST_ASSERT_EQUAL_UINT8(16, goe.maxCurrent);
     TEST_ASSERT_EQUAL_UINT8(2, goe.safetyMargin);
-    TEST_ASSERT_TRUE(goe.pauseBelowMinimum);
+    TEST_ASSERT_EQUAL_UINT8(GOE_MODE_LIMIT, goe.mode);
     TEST_ASSERT_FALSE(goe.peakLimitEnabled);
     TEST_ASSERT_EQUAL_UINT16(8000, goe.peakLimit);
     strcpy(goe.host, "http://charger.local/path");
     goe.enabled = true;
     goe.port = 0;
     goe.maxCurrent = 99;
-    goe.pauseBelowMinimum = false;
+    goe.mode = GOE_MODE_PAUSE;
     goe.peakLimitEnabled = true;
     goe.peakLimit = 7500;
     goe.phaseMap[0] = 0;
@@ -83,7 +84,7 @@ void test_goe_config_defaults_and_normalizes(void) {
     TEST_ASSERT_EQUAL_STRING("charger.local", saved.host);
     TEST_ASSERT_EQUAL_UINT16(80, saved.port);
     TEST_ASSERT_EQUAL_UINT8(16, saved.maxCurrent);
-    TEST_ASSERT_FALSE(saved.pauseBelowMinimum);
+    TEST_ASSERT_EQUAL_UINT8(GOE_MODE_PAUSE, saved.mode);
     TEST_ASSERT_TRUE(saved.peakLimitEnabled);
     TEST_ASSERT_EQUAL_UINT16(7500, saved.peakLimit);
     TEST_ASSERT_EQUAL_UINT8(0, saved.phaseMap[0]);
@@ -129,6 +130,116 @@ void test_goe_peak_limit_stops_when_hour_energy_budget_is_exhausted(void) {
     TEST_ASSERT_EQUAL_UINT8(0, result);
 }
 
+void test_goe_invalid_mode_falls_back_to_limit(void) {
+    NetworkConfig network = makeNetworkConfig(false);
+    AmsConfiguration configuration = loadConfigurationWith(network);
+    GoEChargerConfig goe;
+    configuration.getGoEChargerConfig(goe);
+    strcpy(goe.host, "charger.local");
+    goe.mode = 7;
+    configuration.setGoEChargerConfig(goe);
+    configuration.getGoEChargerConfig(goe);
+    TEST_ASSERT_EQUAL_UINT8(GOE_MODE_LIMIT, goe.mode);
+}
+
+static const uint64_t S = 1000;
+static const uint64_t M = 60 * S;
+
+void test_goe_pause_only_in_pause_mode_and_when_not_already_off(void) {
+    GoEPauseController c;
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_NONE, c.update(1 * S, false, 3, GOE_FORCE_NEUTRAL).action);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_NONE, c.update(2 * S, true, 3, GOE_FORCE_OFF).action);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_NONE, c.update(3 * S, true, 6, GOE_FORCE_ON).action);
+    GoEPauseDecision d = c.update(4 * S, true, 5, GOE_FORCE_ON);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_PAUSE, d.action);
+    TEST_ASSERT_EQUAL_UINT8(GOE_FORCE_OFF, d.force);
+    TEST_ASSERT_FALSE(c.ownsPause());
+}
+
+void test_goe_pause_resumes_previous_force_after_headroom_and_minimum_time(void) {
+    GoEPauseController c;
+    c.update(0, true, 2, GOE_FORCE_ON);
+    c.confirmPause(0);
+    TEST_ASSERT_TRUE(c.ownsPause());
+    // Headroom of 7 A is not enough (needs 8 A).
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_NONE, c.update(1 * M, true, 7, GOE_FORCE_OFF).action);
+    // 8 A from minute 2; minimum pause of 5 minutes still applies at minute 4.
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_NONE, c.update(2 * M, true, 8, GOE_FORCE_OFF).action);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_NONE, c.update(4 * M, true, 9, GOE_FORCE_OFF).action);
+    GoEPauseDecision d = c.update(5 * M, true, 9, GOE_FORCE_OFF);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_RESUME, d.action);
+    TEST_ASSERT_EQUAL_UINT8(GOE_FORCE_ON, d.force);
+    c.confirmResume();
+    TEST_ASSERT_FALSE(c.ownsPause());
+}
+
+void test_goe_pause_headroom_must_be_continuous(void) {
+    GoEPauseController c;
+    c.update(0, true, 2, GOE_FORCE_NEUTRAL);
+    c.confirmPause(0);
+    c.update(5 * M, true, 10, GOE_FORCE_OFF);
+    c.update(6 * M, true, 4, GOE_FORCE_OFF);   // heating kicks in again
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_NONE, c.update(7 * M, true, 10, GOE_FORCE_OFF).action);
+    GoEPauseDecision d = c.update(9 * M, true, 10, GOE_FORCE_OFF);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_RESUME, d.action);
+    TEST_ASSERT_EQUAL_UINT8(GOE_FORCE_NEUTRAL, d.force);
+}
+
+void test_goe_pause_releases_immediately_when_mode_changes(void) {
+    GoEPauseController c;
+    c.update(0, true, 2, GOE_FORCE_ON);
+    c.confirmPause(0);
+    GoEPauseDecision d = c.update(10 * S, false, 2, GOE_FORCE_OFF);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_RESUME, d.action);
+    TEST_ASSERT_EQUAL_UINT8(GOE_FORCE_ON, d.force);
+}
+
+void test_goe_pause_gives_up_ownership_when_overridden(void) {
+    GoEPauseController c;
+    c.update(0, true, 2, GOE_FORCE_ON);
+    c.confirmPause(0);
+    GoEPauseDecision d = c.update(30 * S, true, 9, GOE_FORCE_ON);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_EVENT_OVERRIDDEN, d.event);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_NONE, d.action);
+    TEST_ASSERT_FALSE(c.ownsPause());
+}
+
+void test_goe_pause_suspends_after_repeated_fights(void) {
+    GoEPauseController c;
+    uint64_t t = 0;
+    for(uint8_t i = 0; i < 2; i++) {
+        TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_PAUSE, c.update(t, true, 2, GOE_FORCE_ON).action);
+        c.confirmPause(t);
+        t += 1 * M;
+        TEST_ASSERT_EQUAL(GOE_PAUSE_EVENT_OVERRIDDEN, c.update(t, true, 9, GOE_FORCE_ON).event);
+        t += 1 * M;
+    }
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_PAUSE, c.update(t, true, 2, GOE_FORCE_ON).action);
+    c.confirmPause(t);
+    t += 1 * M;
+    GoEPauseDecision d = c.update(t, true, 2, GOE_FORCE_ON);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_EVENT_SUSPENDED, d.event);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_NONE, d.action);   // no fourth stop
+    TEST_ASSERT_TRUE(c.isSuspended());
+    t += 61 * M;
+    d = c.update(t, true, 2, GOE_FORCE_ON);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_EVENT_UNSUSPENDED, d.event);
+    TEST_ASSERT_EQUAL(GOE_PAUSE_ACTION_PAUSE, d.action);
+}
+
+void test_goe_pause_overrides_spread_over_more_than_an_hour_do_not_suspend(void) {
+    GoEPauseController c;
+    uint64_t t = 0;
+    for(uint8_t i = 0; i < 4; i++) {
+        c.update(t, true, 2, GOE_FORCE_ON);
+        c.confirmPause(t);
+        t += 1 * M;
+        TEST_ASSERT_EQUAL(GOE_PAUSE_EVENT_OVERRIDDEN, c.update(t, true, 2, GOE_FORCE_ON).event);
+        t += 40 * M;
+    }
+    TEST_ASSERT_FALSE(c.isSuspended());
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unchanged_network_config_does_not_mark_network_changed);
@@ -139,5 +250,13 @@ int main(void) {
     RUN_TEST(test_goe_balancer_returns_below_minimum_when_pause_is_required);
     RUN_TEST(test_goe_peak_limit_uses_remaining_hour_energy_budget);
     RUN_TEST(test_goe_peak_limit_stops_when_hour_energy_budget_is_exhausted);
+    RUN_TEST(test_goe_invalid_mode_falls_back_to_limit);
+    RUN_TEST(test_goe_pause_only_in_pause_mode_and_when_not_already_off);
+    RUN_TEST(test_goe_pause_resumes_previous_force_after_headroom_and_minimum_time);
+    RUN_TEST(test_goe_pause_headroom_must_be_continuous);
+    RUN_TEST(test_goe_pause_releases_immediately_when_mode_changes);
+    RUN_TEST(test_goe_pause_gives_up_ownership_when_overridden);
+    RUN_TEST(test_goe_pause_suspends_after_repeated_fights);
+    RUN_TEST(test_goe_pause_overrides_spread_over_more_than_an_hour_do_not_suspend);
     return UNITY_END();
 }

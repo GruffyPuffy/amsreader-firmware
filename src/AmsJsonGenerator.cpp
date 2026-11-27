@@ -191,24 +191,32 @@ String AmsJsonGenerator::generateServicesJson(const ServiceStatusContext& ctx) {
 }
 
 #if defined(GOE_CHARGER)
-String AmsJsonGenerator::generateGoEChargerJson(GoECharger* charger) {
-    if(charger == NULL) return F("null");
-    char json[448];
-    snprintf_P(json, sizeof(json), PSTR("{\"l\":%u,\"a\":%u,\"c\":[%.1f,%.1f,%.1f],\"p\":%s,\"b\":%s,\"s\":%s,\"car\":%u,\"ce\":%u,\"alw\":%s,\"cl\":%u,\"cus\":%u,\"wh\":%.1f,\"pe\":%s,\"pa\":%s,\"pt\":%u,\"pl\":%u,\"fl\":%u,\"hl\":%.3f,\"pp\":%u,\"bc\":%u}"),
+size_t AmsJsonGenerator::generateGoEChargerJson(GoECharger* charger, char* buf, size_t size) {
+    if(charger == NULL) return snprintf_P(buf, size, PSTR("null"));
+    int pos = snprintf_P(buf, size, PSTR("{\"mode\":%u,\"l\":%u,\"safe\":%u,\"a\":%u,\"amp\":%u,\"ama\":%u,\"c\":[%.1f,%.1f,%.1f],\"u\":[%.0f,%.0f,%.0f],\"pw\":%.0f,\"frc\":%u,\"fu\":%s,\"op\":%s,\"su\":%s,\"b\":%s,\"car\":%u,\"ce\":%u,\"alw\":%s,\"cl\":%u,\"cus\":%u,\"wh\":%.1f,\"pnp\":%u,\"psm\":%u,\"tmp\":%.1f,\"pe\":%s,\"pa\":%s,\"pt\":%u,\"pl\":%u,\"fl\":%u,\"hl\":%.3f,\"pp\":%u,\"bc\":%u,\"err\":%d,\"ev\":["),
+        charger->getMode(),
         charger->getCurrentLimit(),
+        charger->getSafeCurrent(),
         charger->getAllowedCurrent(),
-        charger->getChargerCurrent(0),
-        charger->getChargerCurrent(1),
-        charger->getChargerCurrent(2),
-        charger->isPaused() ? "true" : "false",
+        charger->getRequestedCurrent(),
+        charger->getAbsoluteMaxCurrent(),
+        charger->getChargerCurrent(0), charger->getChargerCurrent(1), charger->getChargerCurrent(2),
+        charger->getChargerVoltage(0), charger->getChargerVoltage(1), charger->getChargerVoltage(2),
+        charger->getChargerPower(),
+        charger->getForceState(),
+        charger->isForceSetByUs() ? "true" : "false",
+        charger->ownsPause() ? "true" : "false",
+        charger->isPauseSuspended() ? "true" : "false",
         charger->isBelowMinimum() ? "true" : "false",
-        charger->isSafetyStopEnabled() ? "true" : "false",
         charger->getCarState(),
         charger->getChargerError(),
         charger->isChargeAllowed() ? "true" : "false",
         charger->getCableLimit(),
         charger->getCableLockState(),
         charger->getSessionEnergy(),
+        charger->getPhaseCount(),
+        charger->getPhaseSwitchMode(),
+        charger->getTemperature(),
         charger->isPeakLimitEnabled() ? "true" : "false",
         charger->isPeakDataAvailable() ? "true" : "false",
         charger->getConfiguredPeakLimit(),
@@ -216,8 +224,16 @@ String AmsJsonGenerator::generateGoEChargerJson(GoECharger* charger) {
         charger->getFuseCurrentLimit(),
         charger->getHourImport(),
         charger->getProjectedHourPower(),
-        charger->getBindingConstraint());
-    return String(json);
+        charger->getBindingConstraint(),
+        charger->getLastError());
+    const GoELog& log = charger->getLog();
+    for(uint8_t i = 0; i < log.count() && pos > 0 && (size_t) pos < size; i++) {
+        const GoEEvent& e = log.get(i);
+        pos += snprintf_P(buf + pos, size - pos, PSTR("%s[%lu,%lu,%u,%d,%d]"), i == 0 ? "" : ",",
+            (unsigned long) e.time, (unsigned long) e.uptime, e.code, e.a, e.b);
+    }
+    if(pos > 0 && (size_t) pos < size) pos += snprintf_P(buf + pos, size - pos, PSTR("]}"));
+    return pos > 0 && (size_t) pos < size ? pos : strlen(buf);
 }
 #endif
 
@@ -513,7 +529,7 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 	);
 
 	// Local go-eCharger load balancing
-	EMIT(PSTR(",\"ge\":{\"e\":%s,\"h\":\"%s\",\"p\":%u,\"m\":%u,\"r\":%u,\"i\":%u,\"t\":%u,\"s\":%s,\"pe\":%s,\"pl\":%.1f,\"x\":[%u,%u,%u]}"),
+	EMIT(PSTR(",\"ge\":{\"e\":%s,\"h\":\"%s\",\"p\":%u,\"m\":%u,\"r\":%u,\"i\":%u,\"t\":%u,\"mo\":%u,\"pe\":%s,\"pl\":%.1f,\"x\":[%u,%u,%u]}"),
 		goe.enabled ? "true" : "false",
 		goe.host,
 		goe.port,
@@ -521,7 +537,7 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 		goe.safetyMargin,
 		goe.updateInterval,
 		goe.meterTimeout,
-		goe.pauseBelowMinimum ? "true" : "false",
+		goe.mode,
 		goe.peakLimitEnabled ? "true" : "false",
 		goe.peakLimit / 1000.0f,
 		goe.phaseMap[0], goe.phaseMap[1], goe.phaseMap[2]

@@ -20,4 +20,8 @@
 #define FILE_CFG "/configfile.cfg"
 #define FILE_PRICE_CONF "/priceconf.bin"
 
+#define FILE_GOE_LOG "/goe.log"
+#define FILE_GOE_LOG_OLD "/goe.1.log"
+#define FILE_GOE_STATE "/goe.state"
+
 #endif

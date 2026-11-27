@@ -873,6 +873,23 @@
                             <input name="gep" bind:value={configuration.ge.p} type="number" min="1" max="65535" class="in-l tr w-24"/>
                         </div>
                     </div>
+                    <div class="my-1">
+                        Mode
+                        <select name="gemo" bind:value={configuration.ge.mo} class="in-s">
+                            <option value={2}>Monitor only (never changes the charger)</option>
+                            <option value={0}>Limit current (never starts/stops)</option>
+                            <option value={1}>Limit current + pause when needed</option>
+                        </select>
+                        <p class="text-xs text-gray-500">
+                            {#if configuration.ge.mo == 2}
+                                Reads the charger and logs what it would do, plus every start/stop and current change made by the app or Tibber. Use this first to verify phase mapping and to see how your scheduler behaves.
+                            {:else if configuration.ge.mo == 0}
+                                Lowers and raises the charger's temporary current limit to keep each phase under the main fuse. Start/stop is left entirely to the app/Tibber. If even 6 A is too much, the charger is held at 6 A (the lowest a car can be told to charge), so the fuse may be briefly overloaded.
+                            {:else}
+                                As "Limit current", but if even 6 A is too much the charger is paused. It is resumed automatically after at least 5 minutes, once at least 8 A has been available for 2 minutes. If the app/Tibber restarts charging during our pause we step back; after 3 such overrides in an hour, pausing is suspended for an hour.
+                            {/if}
+                        </p>
+                    </div>
                     <div class="my-1 grid grid-cols-2 gap-2">
                         <label>
                             Maximum current
@@ -883,10 +900,11 @@
                             <span class="flex"><input name="ger" bind:value={configuration.ge.r} type="number" min="0" max="10" class="in-f tr w-full"/><span class="in-post">A</span></span>
                         </label>
                     </div>
-                    <div class="my-1">
-                        <label><input type="checkbox" name="ges" value="true" bind:checked={configuration.ge.s} class="rounded mb-1"/> Stop charging when safe current is below 6 A</label>
-                        <p class="text-xs text-gray-500">When disabled, the charger is limited to 6 A instead and its start/stop state is never changed.</p>
-                    </div>
+                    <p class="text-xs text-gray-500 my-1">
+                        All currents are per phase. When charging on 3 phases, 6 A means 6 A on each phase (about 4.1 kW); 16 A is about 11 kW. On 1 phase, 6 A is about 1.4 kW.
+                        The car may use up to main fuse ({configuration?.m?.f ?? "?"} A) minus margin minus the other load on the busiest phase.
+                        Example: 20 A fuse, 2 A margin and 10 A of other load leaves 8 A for the car.
+                    </p>
                     <div class="my-1">
                         <label><input type="checkbox" name="gepe" value="true" bind:checked={configuration.ge.pe} class="rounded mb-1"/> Limit hourly average grid power</label>
                         {#if configuration.ge.pe}
@@ -921,7 +939,7 @@
                             {/each}
                         </div>
                     </div>
-                    <p class="text-xs text-gray-500">Uses the meter main-fuse setting. Normal regulation changes only the temporary current limit. A safety stop is never released by amsleser; the app or external scheduler controls the next start.</p>
+                    <p class="text-xs text-gray-500">Every start/stop, current change and pause is logged. Download the log from the dashboard tile (goe-log.csv, roughly the last few days).</p>
                 {/if}
             </div>
         {/if}

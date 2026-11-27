@@ -36,14 +36,25 @@
     translationsStore.subscribe(v => translations = v);
     tariffStore.subscribe(v => tariffData = v);
 
+    let goe = null;
     let goERefresh;
+    async function getGoE() {
+        if(!sysinfo?.goe) {
+            goe = null;
+            return;
+        }
+        try {
+            const response = await fetch("goe.json");
+            goe = response.ok ? await response.json() : null;
+        } catch(e) {
+            goe = null;
+        }
+    }
     onMount(() => {
         // Refresh once when entering the dashboard so a charger enabled on the
         // configuration page appears immediately.
-        getSysinfo();
-        goERefresh = setInterval(() => {
-            if(sysinfo?.goe) getSysinfo();
-        }, 10000);
+        getSysinfo().then(getGoE).catch(() => {});
+        goERefresh = setInterval(getGoE, 5000);
     });
     onDestroy(() => {
         if(goERefresh) clearInterval(goERefresh);
@@ -126,9 +137,9 @@
             {/if}
         </div>
     {/if}
-    {#if sysinfo.goe}
+    {#if sysinfo.goe && goe}
         <div class="sm:col-span-2">
-            <GoEChargerTile charger={sysinfo.goe} {translations}/>
+            <GoEChargerTile charger={goe} {translations}/>
         </div>
     {/if}
     {#if uiVisibility(sysinfo.ui.h, data.l1 && (data.l1.p > 0.01 || data.l2.p > 0.01 || data.l3.p > 0.01 || data.l1.q > 0.01 || data.l2.q > 0.01 || data.l3.q > 0.01))}

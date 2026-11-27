@@ -1,0 +1,112 @@
+/**
+ * @copyright Utilitech AS 2023-2026
+ * License: Fair Source 5
+ */
+#include "GoELog.h"
+#include "LittleFS.h"
+#include "AmsStorage.h"
+#include "Uptime.h"
+#include <time.h>
+
+static const char* const EVENT_NAMES[] = {
+    "unknown", "start", "force", "amp", "car", "pause", "resume", "override",
+    "suspend", "unsuspend", "below_min", "recovered", "charger_lost",
+    "charger_ok", "meter_bad", "charger_error", "release", "write_failed"
+};
+
+const char* GoELog::name(uint8_t code) {
+    if(code >= sizeof(EVENT_NAMES) / sizeof(EVENT_NAMES[0])) return EVENT_NAMES[0];
+    return EVENT_NAMES[code];
+}
+
+static uint32_t clockNow() {
+    time_t now = time(nullptr);
+    return now > 1600000000 ? (uint32_t) now : 0;
+}
+
+void GoELog::add(uint8_t code, int16_t a, int16_t b) {
+    GoEEvent& e = events[head];
+    e.time = clockNow();
+    e.uptime = (uint32_t) (millis64() / 1000);
+    e.code = code;
+    e.a = a;
+    e.b = b;
+    head = (head + 1) % RAM_EVENTS;
+    if(size < RAM_EVENTS) size++;
+
+    char info[40];
+    switch(code) {
+        case GOE_EV_FORCE:
+        case GOE_EV_AMP:
+        case GOE_EV_CAR:
+            snprintf_P(info, sizeof(info), PSTR("%d->%d"), a, b);
+            break;
+        case GOE_EV_PAUSE:
+            snprintf_P(info, sizeof(info), PSTR("safe=%dA prev_frc=%d"), a, b);
+            break;
+        case GOE_EV_RESUME:
+            snprintf_P(info, sizeof(info), PSTR("safe=%dA frc=%d"), a, b);
+            break;
+        case GOE_EV_BELOW_MIN:
+        case GOE_EV_RECOVERED:
+            snprintf_P(info, sizeof(info), PSTR("safe=%dA"), a);
+            break;
+        case GOE_EV_OVERRIDE:
+        case GOE_EV_RELEASE:
+            snprintf_P(info, sizeof(info), PSTR("frc=%d"), a);
+            break;
+        case GOE_EV_START:
+            snprintf_P(info, sizeof(info), PSTR("mode=%d"), a);
+            break;
+        case GOE_EV_WRITE_FAILED:
+            snprintf_P(info, sizeof(info), PSTR("err=%d frc=%d"), a, b);
+            break;
+        case GOE_EV_CHARGER_LOST:
+        case GOE_EV_METER_BAD:
+        case GOE_EV_CHARGER_ERROR:
+            snprintf_P(info, sizeof(info), PSTR("err=%d"), a);
+            break;
+        default:
+            info[0] = '\0';
+    }
+    append(e.time, e.uptime, name(code), info);
+}
+
+void GoELog::snapshot(const char* info) {
+    append(clockNow(), (uint32_t) (millis64() / 1000), "snapshot", info);
+}
+
+void GoELog::append(uint32_t time, uint32_t uptime, const char* kind, const char* info) {
+    if(!LittleFS.begin()) return;
+
+    if(LittleFS.exists(FILE_GOE_LOG)) {
+        File current = LittleFS.open(FILE_GOE_LOG, "r");
+        size_t fileSize = current ? current.size() : 0;
+        if(current) current.close();
+        if(fileSize > MAX_FILE_SIZE) {
+            if(LittleFS.exists(FILE_GOE_LOG_OLD)) LittleFS.remove(FILE_GOE_LOG_OLD);
+            LittleFS.rename(FILE_GOE_LOG, FILE_GOE_LOG_OLD);
+        }
+    }
+
+    char stamp[24] = "";
+    if(time != 0) {
+        time_t t = time;
+        struct tm tm;
+        gmtime_r(&t, &tm);
+        strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%SZ", &tm);
+    }
+
+    bool isNew = !LittleFS.exists(FILE_GOE_LOG);
+    File file = LittleFS.open(FILE_GOE_LOG, "a");
+    if(!file) return;
+    if(isNew) file.print(F("time_utc,uptime_s,event,details\n"));
+    file.printf("%s,%lu,%s,%s\n", stamp, (unsigned long) uptime, kind, info);
+    file.close();
+}
+
+void GoELog::clearFiles() {
+    if(!LittleFS.begin()) return;
+    if(LittleFS.exists(FILE_GOE_LOG)) LittleFS.remove(FILE_GOE_LOG);
+    if(LittleFS.exists(FILE_GOE_LOG_OLD)) LittleFS.remove(FILE_GOE_LOG_OLD);
+}

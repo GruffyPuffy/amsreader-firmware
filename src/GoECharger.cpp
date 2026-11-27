@@ -13,6 +13,8 @@
 #include <ArduinoJson.h>
 #include "Uptime.h"
 #include "EnergyAccounting.h"
+#include "LittleFS.h"
+#include "AmsStorage.h"
 
 #define GOE_ERROR_JSON              -100
 #define GOE_ERROR_RESPONSE          -101
@@ -20,35 +22,35 @@
 #define GOE_ERROR_MISSING_CURRENT    -103
 #define GOE_ERROR_MAIN_FUSE          -104
 
-GoECharger::GoECharger(Print* debugger) : debugger(debugger) {}
+GoECharger::GoECharger(Print* debugger) : debugger(debugger) {
+    // A pause we owned before a reboot must still be handed back later.
+    if(LittleFS.begin() && LittleFS.exists(FILE_GOE_STATE)) {
+        File file = LittleFS.open(FILE_GOE_STATE, "r");
+        int previous = file ? file.read() : -1;
+        if(file) file.close();
+        if(previous >= '0' && previous <= '2') {
+            pause.adopt(millis64(), previous - '0');
+        }
+    }
+}
 
 void GoECharger::configure(const GoEChargerConfig& newConfig) {
     config = newConfig;
     lastAttempt = 0;
-    lastUpdate = 0;
     lastMeterReading = 0;
     lastCommand = 0;
     lastError = 0;
     currentLimit = 0;
+    safeCurrent = 0;
     fuseCurrentLimit = 0;
     peakCurrentLimit = 0;
     bindingConstraint = 0;
-    chargerCurrent[0] = chargerCurrent[1] = chargerCurrent[2] = 0;
-    lastForceState = 0;
-    carState = 0;
-    chargerError = 0;
-    allowedCurrent = 0;
-    cableLimit = 0;
-    cableLockState = 0;
-    sessionEnergy = 0;
-    chargerPower = 0;
     hourImport = 0;
     projectedHourPower = 0;
-    reportedPhaseCount = 0;
-    chargeAllowed = false;
     belowMinimum = false;
     peakDataAvailable = false;
-    failSafeSent = false;
+    limitWriteFailing = false;
+    log.add(GOE_EV_START, config.mode);
 }
 
 uint8_t GoECharger::getState() const {
@@ -78,116 +80,215 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
     if(lastAttempt != 0 && now - lastAttempt < ((uint64_t) config.updateInterval * 1000)) return;
     lastAttempt = now;
 
-    if(!meterIsUsable(meter, mainFuse, now)) {
-        belowMinimum = true;
-        applyFailSafe();
-        return;
-    }
-    failSafeSent = false;
+    bool meterOk = meterIsUsable(meter, mainFuse, now);
+    int16_t meterError = meterOk ? 0 : lastError;
+    if(!meterOk && !meterBad) log.add(GOE_EV_METER_BAD, meterError);
+    meterBad = !meterOk;
 
     uint64_t meterReading = meter.getLastList2Millis();
-    if(meterReading == lastMeterReading) return;
+    if(meterOk && meterReading == lastMeterReading) return;
 
     float latestChargerCurrent[3] = { 0, 0, 0 };
     uint8_t activePhases = 0;
-    uint8_t forceState = 0;
-    if(!readStatus(latestChargerCurrent, activePhases, forceState)) {
-        if(lastUpdate != 0 && now - lastUpdate > 30000) {
-            belowMinimum = true;
-            applyFailSafe();
+    uint8_t newForceState = 0;
+    uint8_t previousCar = carState;
+    bool firstRead = !seenInitialized;
+    if(!readStatus(latestChargerCurrent, activePhases, newForceState)) {
+        if(!chargerLost) log.add(GOE_EV_CHARGER_LOST, lastError);
+        chargerLost = true;
+        // The read may fail on a garbled response while writes still work;
+        // keep the charger at the minimum rather than let tcl expire.
+        if(config.mode != GOE_MODE_MONITOR && lastUpdate != 0 && now - lastUpdate > 30000
+            && (lastCommand == 0 || now - lastCommand >= 300000)) {
+            int16_t readError = lastError;
+            if(setValues(6, -1)) currentLimit = 6;
+            lastError = readError;
         }
         return;
     }
+    if(chargerLost) log.add(GOE_EV_CHARGER_OK);
+    chargerLost = false;
+    trackChanges(newForceState);
+    bool snapshotNow = firstRead || previousCar != carState;
     for(uint8_t i = 0; i < 3; i++) chargerCurrent[i] = latestChargerCurrent[i];
-    lastForceState = forceState;
-    lastMeterReading = meterReading;
+    if(meterOk) lastMeterReading = meterReading;
 
-    float meterCurrent[3] = {
-        meter.getL1Current(), meter.getL2Current(), meter.getL3Current()
-    };
-    GoELoadCalculation calculation = calculateLimit(
-        meterCurrent, latestChargerCurrent, config.phaseMap, activePhases,
-        mainFuse, config.safetyMargin, config.maxCurrent
-    );
-
-    fuseCurrentLimit = calculation.limit;
+    uint8_t safe = 0;
+    fuseCurrentLimit = 0;
     peakCurrentLimit = config.maxCurrent;
     peakDataAvailable = false;
     hourImport = 0;
     projectedHourPower = 0;
-    bindingConstraint = fuseCurrentLimit < config.maxCurrent ? 1 : 3;
+    bindingConstraint = 4; // meter unavailable
 
-    if(config.peakLimitEnabled && accounting != NULL) {
-        uint16_t elapsedSeconds = 0;
-        if(accounting->getCurrentHourUsage(hourImport, elapsedSeconds)) {
-            uint16_t remainingSeconds = 3600 - elapsedSeconds;
-            float projectedWh = (hourImport * 1000.0f) +
-                (((float) meter.getActiveImportPower()) * remainingSeconds / 3600.0f);
-            projectedHourPower = projectedWh > 65535.0f ? 65535 : (uint16_t) roundf(projectedWh);
+    if(meterOk) {
+        float meterCurrent[3] = {
+            meter.getL1Current(), meter.getL2Current(), meter.getL3Current()
+        };
+        GoELoadCalculation calculation = calculateLimit(
+            meterCurrent, latestChargerCurrent, config.phaseMap, activePhases,
+            mainFuse, config.safetyMargin, config.maxCurrent
+        );
+        fuseCurrentLimit = calculation.limit;
+        bindingConstraint = fuseCurrentLimit < config.maxCurrent ? 1 : 3;
 
-            float wattsPerAmp = 0;
-            if(activePhases != 0) {
-                for(uint8_t i = 0; i < 3; i++) {
-                    if(activePhases & (1 << i)) {
-                        uint8_t meterPhase = config.phaseMap[i];
-                        float voltage = meterPhase == 0 ? meter.getL1Voltage() :
-                            (meterPhase == 1 ? meter.getL2Voltage() : meter.getL3Voltage());
-                        wattsPerAmp += voltage > 100 ? voltage : 230.0f;
+        if(config.peakLimitEnabled && accounting != NULL) {
+            uint16_t elapsedSeconds = 0;
+            if(accounting->getCurrentHourUsage(hourImport, elapsedSeconds)) {
+                uint16_t remainingSeconds = 3600 - elapsedSeconds;
+                float projectedWh = (hourImport * 1000.0f) +
+                    (((float) meter.getActiveImportPower()) * remainingSeconds / 3600.0f);
+                projectedHourPower = projectedWh > 65535.0f ? 65535 : (uint16_t) roundf(projectedWh);
+
+                float wattsPerAmp = 0;
+                if(activePhases != 0) {
+                    for(uint8_t i = 0; i < 3; i++) {
+                        if(activePhases & (1 << i)) {
+                            uint8_t meterPhase = config.phaseMap[i];
+                            float voltage = meterPhase == 0 ? meter.getL1Voltage() :
+                                (meterPhase == 1 ? meter.getL2Voltage() : meter.getL3Voltage());
+                            wattsPerAmp += voltage > 100 ? voltage : 230.0f;
+                        }
                     }
+                } else {
+                    uint8_t phases = reportedPhaseCount == 1 ? 1 : 3;
+                    wattsPerAmp = phases * 230.0f;
                 }
-            } else {
-                uint8_t phases = reportedPhaseCount == 1 ? 1 : 3;
-                wattsPerAmp = phases * 230.0f;
-            }
 
-            peakCurrentLimit = calculatePeakLimit(
-                config.peakLimit, hourImport, elapsedSeconds,
-                meter.getActiveImportPower(), chargerPower, wattsPerAmp,
-                config.maxCurrent
-            );
-            peakDataAvailable = true;
-            if(peakCurrentLimit < calculation.limit) bindingConstraint = 2;
-            if(peakCurrentLimit < calculation.limit) calculation.limit = peakCurrentLimit;
+                peakCurrentLimit = calculatePeakLimit(
+                    config.peakLimit, hourImport, elapsedSeconds,
+                    meter.getActiveImportPower(), chargerPower, wattsPerAmp,
+                    config.maxCurrent
+                );
+                peakDataAvailable = true;
+                if(peakCurrentLimit < calculation.limit) {
+                    bindingConstraint = 2;
+                    calculation.limit = peakCurrentLimit;
+                }
+            }
         }
+        safe = calculation.limit;
     }
 
-    if(calculation.limit < 6) {
-        belowMinimum = true;
-        bool stopRequired = config.pauseBelowMinimum && forceState != 1;
-        bool refreshRequired = lastCommand == 0 || now - lastCommand >= 300000;
-        if(stopRequired || currentLimit != 6 || refreshRequired) {
-            // IEC 61851 cannot request less than 6 A. Force Off is used only
-            // as a fuse-protection stop and is deliberately never cleared by
-            // this integration; the app/scheduler owns the next start.
-            if(setLimit(6, stopRequired ? 1 : -1)) {
+    safeCurrent = safe;
+    bool below = safe < GoEPauseController::MIN_CURRENT;
+    if(below && !belowMinimum) log.add(GOE_EV_BELOW_MIN, safe);
+    else if(!below && belowMinimum) log.add(GOE_EV_RECOVERED, safe);
+    belowMinimum = below;
+
+    if(config.mode == GOE_MODE_MONITOR) {
+        currentLimit = 0;
+        if(pause.ownsPause()) release();
+    } else {
+        GoEPauseDecision d = pause.update(now, config.mode == GOE_MODE_PAUSE, safe, forceState);
+        if(d.event == GOE_PAUSE_EVENT_OVERRIDDEN || d.event == GOE_PAUSE_EVENT_SUSPENDED) {
+            log.add(GOE_EV_OVERRIDE, forceState);
+            clearPauseState();
+        }
+        if(d.event == GOE_PAUSE_EVENT_SUSPENDED) log.add(GOE_EV_SUSPEND);
+        if(d.event == GOE_PAUSE_EVENT_UNSUSPENDED) log.add(GOE_EV_UNSUSPEND);
+
+        if(d.action == GOE_PAUSE_ACTION_PAUSE) {
+            uint8_t previous = forceState;
+            if(setValues(6, GOE_FORCE_OFF)) {
+                pause.confirmPause(now);
+                savePauseState(previous);
+                noteOwnForce(GOE_FORCE_OFF);
                 currentLimit = 6;
+                log.add(GOE_EV_PAUSE, safe, previous);
+            } else {
+                log.add(GOE_EV_WRITE_FAILED, lastError, GOE_FORCE_OFF);
             }
+        } else if(d.action == GOE_PAUSE_ACTION_RESUME) {
+            if(setValues(6, d.force)) {
+                pause.confirmResume();
+                clearPauseState();
+                noteOwnForce(d.force);
+                currentLimit = 6;
+                log.add(GOE_EV_RESUME, safe, d.force);
+            } else {
+                log.add(GOE_EV_WRITE_FAILED, lastError, d.force);
+            }
+        } else {
+            regulate(now, safe);
         }
-        return;
     }
-    belowMinimum = false;
 
-    uint8_t requested = calculation.limit;
+    writeSnapshot(now, meter, snapshotNow);
+    if(!meterOk) lastError = meterError;
+}
+
+void GoECharger::regulate(uint64_t now, uint8_t safe) {
+    // IEC 61851 cannot signal less than 6 A per phase, so 6 A is the floor
+    // whenever we are not pausing.
+    uint8_t requested = safe < 6 ? 6 : safe;
     if(currentLimit < 6) requested = 6;
     else if(requested > currentLimit + 1) requested = currentLimit + 1;
 
-    bool limitChanged = currentLimit == 0 || requested != currentLimit;
     // tcl expires after ten minutes. Refresh halfway through that window even
     // when the calculated value is unchanged.
-    if(limitChanged || lastCommand == 0 || now - lastCommand >= 300000) {
-        // Never change frc here. In particular, preserve Tibber/app Force Off
-        // and Force On states while updating only the temporary amp ceiling.
-        if(setLimit(requested, -1)) {
-            currentLimit = requested;
-        }
-    } else {
-        lastError = 0;
+    bool refresh = lastCommand == 0 || now - lastCommand >= 300000;
+    if(requested == currentLimit && !refresh) return;
+    if(setValues(requested, -1)) {
+        currentLimit = requested;
+        limitWriteFailing = false;
+    } else if(!limitWriteFailing) {
+        limitWriteFailing = true;
+        log.add(GOE_EV_WRITE_FAILED, lastError, -1);
     }
+}
+
+void GoECharger::trackChanges(uint8_t newForceState) {
+    if(!seenInitialized) {
+        forceState = newForceState;
+        forceByUs = pause.ownsPause() && newForceState == GOE_FORCE_OFF;
+        seenInitialized = true;
+        return;
+    }
+    if(newForceState != forceState) {
+        log.add(GOE_EV_FORCE, forceState, newForceState);
+        forceState = newForceState;
+        forceByUs = false;
+    }
+}
+
+void GoECharger::noteOwnForce(uint8_t value) {
+    forceState = value;
+    forceByUs = true;
+}
+
+void GoECharger::writeSnapshot(uint64_t now, AmsData& meter, bool force) {
+    bool connected = carState >= 2 && carState <= 5;
+    if(!force && !(connected || pause.ownsPause())) return;
+    if(!force && lastSnapshot != 0 && now - lastSnapshot < 300000) return;
+    lastSnapshot = now;
+
+    char info[160];
+    snprintf_P(info, sizeof(info),
+        PSTR("mode=%u car=%u frc=%u amp=%u tcl=%u safe=%u fuse=%u hour=%u meter=%.1f/%.1f/%.1f charger=%.1f/%.1f/%.1f p=%.0f"),
+        config.mode, carState, forceState, requestedCurrent, currentLimit, safeCurrent,
+        fuseCurrentLimit, peakCurrentLimit,
+        meter.getL1Current(), meter.getL2Current(), meter.getL3Current(),
+        chargerCurrent[0], chargerCurrent[1], chargerCurrent[2], chargerPower);
+    log.snapshot(info);
+}
+
+void GoECharger::savePauseState(uint8_t previousForce) {
+    if(!LittleFS.begin()) return;
+    File file = LittleFS.open(FILE_GOE_STATE, "w");
+    if(!file) return;
+    file.write((uint8_t) ('0' + previousForce));
+    file.close();
+}
+
+void GoECharger::clearPauseState() {
+    if(!LittleFS.begin()) return;
+    if(LittleFS.exists(FILE_GOE_STATE)) LittleFS.remove(FILE_GOE_STATE);
 }
 
 bool GoECharger::readStatus(float chargerCurrent[3], uint8_t& activePhases, uint8_t& forceState) {
     char url[256];
-    snprintf_P(url, sizeof(url), PSTR("http://%s:%u/api/status?filter=car,err,frc,nrg,acu,alw,cbl,cus,wh,pnp"), config.host, config.port);
+    snprintf_P(url, sizeof(url), PSTR("http://%s:%u/api/status?filter=car,err,frc,nrg,acu,alw,cbl,cus,wh,pnp,amp,ama,tma,psm"), config.host, config.port);
 
     HTTPClient http;
     http.setReuse(false);
@@ -229,12 +330,23 @@ bool GoECharger::readStatus(float chargerCurrent[3], uint8_t& activePhases, uint
 
     activePhases = 0;
     for(uint8_t i = 0; i < 3; i++) {
+        chargerVoltage[i] = nrg[i].as<float>();
         chargerCurrent[i] = nrg[4 + i].as<float>();
         if(chargerCurrent[i] >= 1.0f) activePhases |= (1 << i);
     }
     forceState = doc["frc"].as<uint8_t>();
-    carState = doc["car"].is<uint8_t>() ? doc["car"].as<uint8_t>() : 0;
-    chargerError = doc["err"].is<uint8_t>() ? doc["err"].as<uint8_t>() : 0;
+    uint8_t newCar = doc["car"].is<uint8_t>() ? doc["car"].as<uint8_t>() : 0;
+    uint8_t newError = doc["err"].is<uint8_t>() ? doc["err"].as<uint8_t>() : 0;
+    uint8_t newAmp = doc["amp"].is<uint8_t>() ? doc["amp"].as<uint8_t>() : 0;
+    if(seenInitialized) {
+        if(newCar != carState) log.add(GOE_EV_CAR, carState, newCar);
+        if(newAmp != requestedCurrent) log.add(GOE_EV_AMP, requestedCurrent, newAmp);
+        if(newError != chargerError && newError != 0) log.add(GOE_EV_CHARGER_ERROR, newError);
+    }
+    carState = newCar;
+    chargerError = newError;
+    requestedCurrent = newAmp;
+    absoluteMaxCurrent = doc["ama"].is<uint8_t>() ? doc["ama"].as<uint8_t>() : 0;
     allowedCurrent = doc["acu"].is<int>() && doc["acu"].as<int>() > 0 ? doc["acu"].as<uint8_t>() : 0;
     cableLimit = doc["cbl"].is<int>() && doc["cbl"].as<int>() > 0 ? doc["cbl"].as<uint8_t>() : 0;
     cableLockState = doc["cus"].is<uint8_t>() ? doc["cus"].as<uint8_t>() : 0;
@@ -242,20 +354,23 @@ bool GoECharger::readStatus(float chargerCurrent[3], uint8_t& activePhases, uint
     chargerPower = nrg[11].as<float>();
     if(chargerPower < 0) chargerPower = 0;
     reportedPhaseCount = doc["pnp"].is<uint8_t>() ? doc["pnp"].as<uint8_t>() : 0;
+    phaseSwitchMode = doc["psm"].is<uint8_t>() ? doc["psm"].as<uint8_t>() : 0;
+    temperature = 0;
+    for(JsonVariant t : doc["tma"].as<JsonArray>()) {
+        if(!t.isNull() && t.as<float>() > temperature) temperature = t.as<float>();
+    }
     chargeAllowed = doc["alw"].is<bool>() && doc["alw"].as<bool>();
     lastUpdate = millis64();
     lastError = 0;
-    if(forceState >= 0) lastForceState = forceState;
     return true;
 }
 
-bool GoECharger::setLimit(uint8_t limit, int8_t forceState) {
+bool GoECharger::setValues(int16_t limit, int8_t newForceState) {
     char url[192];
-    if(forceState >= 0) {
-        snprintf_P(url, sizeof(url), PSTR("http://%s:%u/api/set?tcl=%u&frc=%d"), config.host, config.port, limit, forceState);
-    } else {
-        snprintf_P(url, sizeof(url), PSTR("http://%s:%u/api/set?tcl=%u"), config.host, config.port, limit);
-    }
+    int pos = snprintf_P(url, sizeof(url), PSTR("http://%s:%u/api/set?"), config.host, config.port);
+    if(limit >= 0) pos += snprintf_P(url + pos, sizeof(url) - pos, PSTR("tcl=%d&"), limit);
+    if(newForceState >= 0) pos += snprintf_P(url + pos, sizeof(url) - pos, PSTR("frc=%d&"), newForceState);
+    url[pos - 1] = '\0';
 
     HTTPClient http;
     http.setReuse(false);
@@ -282,33 +397,38 @@ bool GoECharger::setLimit(uint8_t limit, int8_t forceState) {
     http.end();
     JsonDocument doc;
     DeserializationError jsonError = deserializeJson(doc, payload);
-    if(jsonError || doc["tcl"] != true || (forceState >= 0 && doc["frc"] != true)) {
+    if(jsonError || (limit >= 0 && doc["tcl"] != true) || (newForceState >= 0 && doc["frc"] != true)) {
         lastError = jsonError ? GOE_ERROR_JSON : GOE_ERROR_RESPONSE;
         return false;
     }
     lastUpdate = millis64();
-    lastCommand = lastUpdate;
-    if(forceState >= 0) lastForceState = forceState;
+    if(limit >= 0) lastCommand = lastUpdate;
     lastError = 0;
     return true;
 }
 
-void GoECharger::applyFailSafe() {
-    uint64_t now = millis64();
-    // Keep tcl alive while telemetry remains unavailable; the charger expires
-    // temporary limits after ten minutes.
-    if(failSafeSent && lastCommand != 0 && now - lastCommand < 300000) return;
-    int16_t meterError = lastError;
-    if(setLimit(6, config.pauseBelowMinimum ? 1 : -1)) {
-        currentLimit = 6;
-        failSafeSent = true;
-        lastError = meterError; // Keep the reason visible even though the HTTP command succeeded.
-    }
-}
-
 void GoECharger::release() {
-    // tcl expires automatically after ten minutes. Never alter frc while
-    // disabling the integration, because start/stop belongs to the app or
-    // external scheduler.
+    if(pause.ownsPause()) {
+        float current[3];
+        uint8_t phases = 0;
+        uint8_t frc = 0;
+        // Only hand back if frc is still our Off; otherwise someone already
+        // took over and must not be overruled.
+        // Keep the persisted state when the charger is unreachable so the
+        // pause is handed back the next time the integration runs.
+        if(!readStatus(current, phases, frc)) return;
+        if(frc == GOE_FORCE_OFF) {
+            uint8_t previous = pause.previousForce();
+            if(setValues(-1, previous)) {
+                noteOwnForce(previous);
+                log.add(GOE_EV_RELEASE, previous);
+            } else {
+                log.add(GOE_EV_WRITE_FAILED, lastError, previous);
+                return;
+            }
+        }
+        pause.confirmResume();
+        clearPauseState();
+    }
     currentLimit = 0;
 }

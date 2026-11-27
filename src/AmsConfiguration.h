@@ -299,6 +299,10 @@ struct ZmartChargeConfig {
 	char baseUrl[64];
 }; // 86
 
+#define GOE_MODE_LIMIT   0 // Only lower/raise the temporary current limit; never start/stop
+#define GOE_MODE_PAUSE   1 // As LIMIT, plus pause when even 6 A is too much; resumes automatically
+#define GOE_MODE_MONITOR 2 // Read and log only; never write to the charger
+
 struct GoEChargerConfig {
 	bool enabled;
 	char host[64];
@@ -307,7 +311,7 @@ struct GoEChargerConfig {
 	uint8_t safetyMargin;
 	uint8_t updateInterval;
 	uint8_t meterTimeout;
-	bool pauseBelowMinimum;
+	uint8_t mode; // GOE_MODE_*; was bool pauseBelowMinimum, so false/true map to LIMIT/PAUSE
 	uint8_t phaseMap[3];
 	uint8_t magic;
 	bool peakLimitEnabled;

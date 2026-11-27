@@ -135,6 +135,11 @@ void AmsWebServer::setup(AmsConfiguration* config, GpioConfig* gpioConfig, AmsDa
 	server.on(context + F("/wifitest.json"), HTTP_GET, std::bind(&AmsWebServer::wifiTestStatus, this));
 
 	server.on(context + F("/configuration.json"), HTTP_GET, std::bind(&AmsWebServer::configurationJson, this));
+	#if defined(GOE_CHARGER)
+	server.on(context + F("/goe.json"), HTTP_GET, std::bind(&AmsWebServer::goeJson, this));
+	server.on(context + F("/goe-log.csv"), HTTP_GET, std::bind(&AmsWebServer::goeLogDownload, this));
+	server.on(context + F("/goe-log-clear"), HTTP_POST, std::bind(&AmsWebServer::goeLogClear, this));
+	#endif
 	server.on(context + F("/save"), HTTP_POST, std::bind(&AmsWebServer::handleSave, this));
 	server.on(context + F("/reboot"), HTTP_POST, std::bind(&AmsWebServer::reboot, this));
 	server.on(context + F("/upgrade"), HTTP_POST, std::bind(&AmsWebServer::upgrade, this));
@@ -506,7 +511,7 @@ void AmsWebServer::sysinfoJson() {
 
 	String services = AmsJsonGenerator::generateServicesJson(serviceStatusContext());
 	#if defined(GOE_CHARGER)
-	String goeStatus = AmsJsonGenerator::generateGoEChargerJson(goeCharger);
+	String goeStatus = goeCharger == NULL ? F("null") : F("true");
 	#else
 	String goeStatus = F("null");
 	#endif
@@ -1084,6 +1089,59 @@ void AmsWebServer::priceConfigJson() {
 	server.sendContent(buf);
 }
 
+#if defined(GOE_CHARGER)
+void AmsWebServer::goeJson() {
+	if(!checkSecurity(2))
+		return;
+	if(goeCharger == NULL) {
+		notFound();
+		return;
+	}
+	size_t len = AmsJsonGenerator::generateGoEChargerJson(goeCharger, buf, BUF_SIZE_COMMON);
+	server.sendHeader(HEADER_CACHE_CONTROL, CACHE_CONTROL_NO_CACHE);
+	server.sendHeader(HEADER_PRAGMA, PRAGMA_NO_CACHE);
+	server.sendHeader(HEADER_EXPIRES, EXPIRES_OFF);
+	server.setContentLength(len);
+	server.send(200, MIME_JSON, buf);
+}
+
+void AmsWebServer::goeLogDownload() {
+	if(!checkSecurity(1))
+		return;
+	if(!LittleFS.begin()) {
+		server.send_P(500, MIME_PLAIN, PSTR("500: Filesystem unavailable"));
+		return;
+	}
+	server.sendHeader(HEADER_CACHE_CONTROL, CACHE_CONTROL_NO_CACHE);
+	server.sendHeader(HEADER_PRAGMA, PRAGMA_NO_CACHE);
+	server.sendHeader(HEADER_EXPIRES, EXPIRES_OFF);
+	server.sendHeader(F("Content-Disposition"), F("attachment; filename=goe-log.csv"));
+	server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+	server.send(200, F("text/csv"), "");
+	const char* files[] = { FILE_GOE_LOG_OLD, FILE_GOE_LOG };
+	for(uint8_t f = 0; f < 2; f++) {
+		if(!LittleFS.exists(files[f])) continue;
+		File file = LittleFS.open(files[f], "r");
+		if(!file) continue;
+		// Each file starts with the CSV header; keep only the first one.
+		if(f == 1 && LittleFS.exists(FILE_GOE_LOG_OLD)) file.readStringUntil('\n');
+		while(file.available() > 0) {
+			int len = file.readBytes(buf, BUF_SIZE_COMMON);
+			server.sendContent(buf, len);
+		}
+		file.close();
+	}
+	server.sendContent("");
+}
+
+void AmsWebServer::goeLogClear() {
+	if(!checkSecurity(1))
+		return;
+	GoELog::clearFiles();
+	server.send(200, MIME_JSON, F("{\"success\":true}"));
+}
+#endif
+
 void AmsWebServer::translationsJson() {
 	if(!LittleFS.begin()) {
 		server.send_P(500, MIME_PLAIN, PSTR("500: Filesystem unavailable"));
@@ -1600,7 +1658,7 @@ void AmsWebServer::handleSave() {
 		if(server.hasArg(F("ger"))) goe.safetyMargin = server.arg(F("ger")).toInt();
 		if(server.hasArg(F("gei"))) goe.updateInterval = server.arg(F("gei")).toInt();
 		if(server.hasArg(F("get"))) goe.meterTimeout = server.arg(F("get")).toInt();
-		goe.pauseBelowMinimum = server.hasArg(F("ges")) && server.arg(F("ges")) == F("true");
+		if(server.hasArg(F("gemo"))) goe.mode = server.arg(F("gemo")).toInt();
 		goe.peakLimitEnabled = server.hasArg(F("gepe")) && server.arg(F("gepe")) == F("true");
 		if(server.hasArg(F("gepl"))) goe.peakLimit = roundf(server.arg(F("gepl")).toFloat() * 1000.0f);
 		if(server.hasArg(F("gex1"))) goe.phaseMap[0] = server.arg(F("gex1")).toInt();

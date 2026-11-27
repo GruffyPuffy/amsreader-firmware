@@ -109,6 +109,7 @@ public:
     // risk truncating to invalid JSON when hostnames are long.
     static String generateServicesJson(const ServiceStatusContext& ctx);
     #if defined(GOE_CHARGER)
-    static String generateGoEChargerJson(GoECharger* charger);
+    // Status + recent events for /goe.json. Returns bytes written.
+    static size_t generateGoEChargerJson(GoECharger* charger, char* buf, size_t size);
     #endif
 };
