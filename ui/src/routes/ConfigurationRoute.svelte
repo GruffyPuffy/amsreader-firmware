@@ -910,7 +910,7 @@
                     <p class="text-xs text-gray-500 my-1">
                         All currents are per phase. When charging on 3 phases, 6 A means 6 A on each phase (about 4.1 kW); 16 A is about 11 kW. On 1 phase, 6 A is about 1.4 kW.
                         The car may use up to the lower fuse minus margin minus the other load on the busiest phase.
-                        Example: 16 A circuit fuse, 2 A margin and 10 A of other load leaves 4 A, which is too little to charge (minimum 6 A).
+                        Example: 16 A circuit fuse, 1 A margin and 10 A of other load leaves 5 A, which is too little to charge (minimum 6 A).
                     </p>
                     <div class="my-1">
                         <label><input type="checkbox" name="gepe" value="true" bind:checked={configuration.ge.pe} class="rounded mb-1"/> Limit hourly average grid power</label>

@@ -62,7 +62,7 @@ void test_goe_config_defaults_and_normalizes(void) {
     TEST_ASSERT_FALSE(goe.enabled);
     TEST_ASSERT_EQUAL_UINT16(80, goe.port);
     TEST_ASSERT_EQUAL_UINT8(12, goe.maxCurrent);
-    TEST_ASSERT_EQUAL_UINT8(2, goe.safetyMargin);
+    TEST_ASSERT_EQUAL_UINT8(1, goe.safetyMargin);
     TEST_ASSERT_EQUAL_UINT8(GOE_MODE_LIMIT, goe.mode);
     TEST_ASSERT_FALSE(goe.peakLimitEnabled);
     TEST_ASSERT_EQUAL_UINT16(8000, goe.peakLimit);
