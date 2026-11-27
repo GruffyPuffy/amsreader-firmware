@@ -3,7 +3,8 @@
 #
 #   ./build.sh                 build UI + firmware (default env: esp32s2)
 #   ./build.sh test            run native unit tests (decoder + configuration)
-#   ./build.sh ota [host]      build, then upload firmware.bin over HTTP to the device
+#   ./build.sh ota [host]      clean build, back up device config to backups/, upload over HTTP,
+#                              then wait for the device to come back and show its version
 #   ./build.sh usb             build, then flash over USB/serial
 #   ./build.sh monitor         open serial monitor (115200)
 #   ./build.sh clean           remove PlatformIO build output
@@ -51,14 +52,48 @@ case "${1:-build}" in
         ;;
     ota)
         host="${2:-$AMS_HOST}"
-        build_fw
+        base="http://$host"
         auth=()
         [ -n "${AMS_USER:-}" ] && auth=(-u "$AMS_USER:${AMS_PASS:-}")
-        echo "==> Uploading to http://$host/firmware"
-        curl --fail --show-error "${auth[@]}" \
+
+        echo "==> Checking device at $base"
+        old_version=$(curl -s -m 5 "${auth[@]}" "$base/sysinfo.json" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
+        [ -n "$old_version" ] || { echo "Device at $host not reachable" >&2; exit 1; }
+        echo "    running $old_version"
+
+        if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            echo "WARNING: uncommitted changes; the version string will not match a commit" >&2
+        fi
+
+        echo "==> Clean build ($ENV)"
+        "$PIO" run -e "$ENV" -t clean >/dev/null
+        build_fw
+
+        mkdir -p backups
+        backup="backups/${host}-$(date +%Y%m%d-%H%M%S)-${old_version}.cfg"
+        echo "==> Backing up configuration to $backup (includes secrets)"
+        curl --fail -s -m 20 "${auth[@]}" -o "$backup" \
+            "$base/configfile.cfg?ic=true&iw=true&im=true&ie=true&it=true&ig=true&in=true&is=true&ih=true"
+        chmod 600 "$backup"
+        head -1 "$backup" | grep -q '^amsconfig' || { echo "Backup looks invalid, aborting" >&2; exit 1; }
+
+        echo "==> Uploading firmware to $base/firmware"
+        curl --fail --show-error -m 300 "${auth[@]}" \
             -F "file=@.pio/build/$ENV/firmware.bin;filename=firmware.bin" \
-            "http://$host/firmware" -o /dev/null
-        echo "==> Uploaded; device will reboot"
+            "$base/firmware" -o /dev/null
+
+        echo "==> Waiting for device to reboot"
+        sleep 10
+        for _ in $(seq 1 30); do
+            new_version=$(curl -s -m 3 "${auth[@]}" "$base/sysinfo.json" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
+            if [ -n "$new_version" ]; then
+                echo "==> Device is back, running $new_version (was $old_version)"
+                exit 0
+            fi
+            sleep 3
+        done
+        echo "Device did not come back within ~100 s; check it, or flash over USB with ./build.sh usb" >&2
+        exit 1
         ;;
     usb)
         build_ui
@@ -71,7 +106,7 @@ case "${1:-build}" in
         "$PIO" run -e "$ENV" -t clean
         ;;
     *)
-        sed -n '2,17p' "$0"
+        sed -n '2,18p' "$0"
         exit 1
         ;;
 esac

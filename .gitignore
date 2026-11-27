@@ -27,3 +27,4 @@ node_modules
 localazy-keys.json
 localazy/language
 /test/payloads/keys/keys.local.json
+/backups/
