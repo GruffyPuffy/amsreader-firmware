@@ -78,9 +78,13 @@ case "${1:-build}" in
         head -1 "$backup" | grep -q '^amsconfig' || { echo "Backup looks invalid, aborting" >&2; exit 1; }
 
         echo "==> Uploading firmware to $base/firmware"
-        curl --fail --show-error -m 300 "${auth[@]}" \
+        # The device may drop the connection as it reboots, so judge success
+        # by the version it reports afterwards rather than by curl's exit code.
+        if ! curl --fail --show-error -m 300 "${auth[@]}" \
             -F "file=@.pio/build/$ENV/firmware.bin;filename=firmware.bin" \
-            "$base/firmware" -o /dev/null
+            "$base/firmware" -o /dev/null; then
+            echo "    upload request ended with an error; checking the device anyway"
+        fi
 
         echo "==> Waiting for device to reboot"
         sleep 10
@@ -88,6 +92,11 @@ case "${1:-build}" in
             new_version=$(curl -s -m 3 "${auth[@]}" "$base/sysinfo.json" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
             if [ -n "$new_version" ]; then
                 echo "==> Device is back, running $new_version (was $old_version)"
+                expected=$(git rev-parse --short=8 HEAD)
+                if [ "$new_version" != "$expected" ]; then
+                    echo "WARNING: expected $expected; the upload may not have been applied" >&2
+                    exit 1
+                fi
                 exit 0
             fi
             sleep 3
