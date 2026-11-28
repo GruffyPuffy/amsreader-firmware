@@ -723,6 +723,22 @@ PricesContainer* PriceService::fetchPrices(time_t t) {
     return NULL;
 }
 
+#if defined(ESP32)
+// Adapts ElprisetJustNuParser to the Stream that HTTPClient writes into.
+class ParserSink : public Stream {
+public:
+    explicit ParserSink(ElprisetJustNuParser& parser) : parser(parser) {}
+    size_t write(uint8_t c) override { char ch = c; parser.feed(&ch, 1); return 1; }
+    size_t write(const uint8_t* buf, size_t size) override { parser.feed((const char*) buf, size); return size; }
+    int available() override { return 0; }
+    int read() override { return -1; }
+    int peek() override { return -1; }
+    void flush() override {}
+private:
+    ElprisetJustNuParser& parser;
+};
+#endif
+
 PricesContainer* PriceService::fetchElpriset(time_t t) {
     #if defined(ESP32)
     tmElements_t tm;
@@ -757,16 +773,20 @@ PricesContainer* PriceService::fetchElpriset(time_t t) {
         https.end();
         return NULL;
     }
-    String payload = https.getString();
+    // Stream the body through the parser in small chunks; the response is
+    // chunked, so let HTTPClient decode the framing via writeToStream().
+    ElprisetJustNuParser parser(config->currency);
+    ParserSink sink(parser);
+    int written = https.writeToStream(&sink);
     https.end();
     esp_task_wdt_reset();
 
     PricesContainer* ret = new PricesContainer((char*) "EPJ");
-    uint8_t points = parseElprisetJustNu(payload.c_str(), config->currency, config->resolutionInMinutes, ret);
+    uint8_t points = written > 0 ? parser.finish(config->resolutionInMinutes, ret) : 0;
     if(points == 0) {
         delete ret;
         lastError = 901; // unusable response or unsupported currency
-        nextFetchDelayMinutes = 60;
+        nextFetchDelayMinutes = 15;
         return NULL;
     }
     lastError = 0;

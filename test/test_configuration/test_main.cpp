@@ -325,6 +325,20 @@ void test_elpriset_eur_negative_and_rejects_bad_input(void) {
     TEST_ASSERT_NULL(elprisetAreaName("10YNO-1--------2"));
 }
 
+void test_elpriset_parser_handles_arbitrary_chunk_boundaries(void) {
+    std::string json = elprisetJson(96, 1.5f);
+    for(size_t chunk : { (size_t) 1, (size_t) 7, (size_t) 64 }) {
+        ElprisetJustNuParser parser("SEK");
+        for(size_t i = 0; i < json.size(); i += chunk) {
+            parser.feed(json.c_str() + i, json.size() - i < chunk ? json.size() - i : chunk);
+        }
+        PricesContainer c((char*) "EPJ");
+        TEST_ASSERT_EQUAL_UINT8(96, parser.finish(15, &c));
+        TEST_ASSERT_FLOAT_WITHIN(0.0002f, 1.50f, c.getPrice(0, PRICE_DIRECTION_IMPORT));
+        TEST_ASSERT_FLOAT_WITHIN(0.0002f, 2.45f, c.getPrice(95, PRICE_DIRECTION_IMPORT));
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unchanged_network_config_does_not_mark_network_changed);
@@ -348,5 +362,6 @@ int main(void) {
     RUN_TEST(test_elpriset_quarter_hours_kept_at_15_minutes);
     RUN_TEST(test_elpriset_averaged_to_hours_and_dst_day);
     RUN_TEST(test_elpriset_eur_negative_and_rejects_bad_input);
+    RUN_TEST(test_elpriset_parser_handles_arbitrary_chunk_boundaries);
     return UNITY_END();
 }
