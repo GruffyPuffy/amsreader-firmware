@@ -12,8 +12,11 @@
 #include "AmsData.h"
 #include "GoEPauseController.h"
 #include "GoELog.h"
+#include "GoESchedule.h"
 
 class EnergyAccounting;
+class PriceService;
+class Timezone;
 
 struct GoELoadCalculation {
     uint8_t limit;
@@ -25,7 +28,7 @@ public:
     explicit GoECharger(Print* debugger);
 
     void configure(const GoEChargerConfig& config);
-    void loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accounting);
+    void loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accounting, PriceService* prices, Timezone* tz);
     // Hands a pause we own back to the previous force state before the
     // integration is disabled. The temporary limit expires on its own.
     void release();
@@ -46,7 +49,7 @@ public:
     bool isPauseSuspended() const { return pause.isSuspended(); }
     uint8_t getCarState() const { return carState; }
     uint8_t getModelStatus() const { return modelStatus; }
-    bool isCarDone() const { return carDone; }
+    bool isCarDone() const { return carDone || sessionDone; }
     bool isOverMax() const { return overMax; }
     uint8_t getMaxCurrent() const { return config.maxCurrent; }
     uint8_t getMainFuse() const { return mainFuse; }
@@ -74,6 +77,18 @@ public:
     uint16_t getProjectedHourPower() const { return projectedHourPower; }
     uint8_t getBindingConstraint() const { return bindingConstraint; }
     const GoELog& getLog() const { return log; }
+
+    // Schedule mode
+    bool isScheduledNow() const { return scheduledNow; }
+    bool isFuseBlocked() const { return fuseGate.isBlocked(); }
+    bool isManualOverride() const { return manualOverride; }
+    time_t getDeadline() const { return deadline; }
+    time_t getPlanStart() const { return planStart; }
+    uint8_t getSlotMinutes() const { return slotMinutes; }
+    uint16_t getPlanSlots() const { return planSlots; }
+    uint16_t getPlannedCount() const { return plannedCount; }
+    bool isPlanned(uint16_t slot) const { return slot < planSlots && plan[slot]; }
+    float getRemainingWh() const { return remainingWh; }
 
     // Pure calculation kept public so its safety behaviour can be unit tested.
     static GoELoadCalculation calculateLimit(
@@ -138,6 +153,9 @@ private:
     void writeSnapshot(uint64_t now, AmsData& meter, bool force);
     void savePauseState(uint8_t previousForce);
     void clearPauseState();
+    void runSchedule(uint64_t now, uint8_t safe, PriceService* prices, Timezone* tz);
+    void updatePlan(PriceService* prices, Timezone* tz);
+    bool writeForce(uint8_t value);
 
     Print* debugger;
     GoEChargerConfig config = {};
@@ -189,4 +207,21 @@ private:
     bool meterBad = false;
     bool chargerLost = false;
     bool limitWriteFailing = false;
+
+    GoEFuseGate fuseGate;
+    bool plan[GOE_SCHEDULE_MAX_SLOTS] = {};
+    float planPrices[GOE_SCHEDULE_MAX_SLOTS] = {};
+    uint16_t planSlots = 0;
+    uint16_t plannedCount = 0;
+    uint8_t slotMinutes = 15;
+    time_t planStart = 0;
+    time_t deadline = 0;
+    float remainingWh = 0;
+    float plannedForWh = -1;
+    bool scheduledNow = false;
+    bool manualOverride = false;
+    bool sessionDone = false; // latched until unplugged; car-done detection needs charging allowed
+    int8_t scheduleForce = -1; // frc we last wrote in schedule mode, -1 = none
+    bool pendingNeutral = false;
+    uint8_t offReason = 0;
 };

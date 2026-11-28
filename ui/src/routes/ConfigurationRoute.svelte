@@ -1,4 +1,13 @@
 <script>
+    function minutesToTime(m) {
+        m = Number(m) || 0;
+        return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+    }
+    function timeToMinutes(v, fallback) {
+        const [h, m] = (v || "").split(":").map(Number);
+        return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : fallback;
+    }
+
     import { getConfiguration, configurationStore } from '../lib/ConfigurationStore'
     import { sysinfoStore, networksStore, dataStore } from '../lib/DataStores.js';
     import fetchWithTimeout from '../lib/fetchWithTimeout';
@@ -879,17 +888,39 @@
                             <option value={2}>Monitor only (never changes the charger)</option>
                             <option value={0}>Limit current (never starts/stops)</option>
                             <option value={1}>Limit current + pause when needed</option>
+                            <option value={3}>Schedule: charge in the cheapest slots</option>
                         </select>
                         <p class="text-xs text-gray-500">
                             {#if configuration.ge.mo == 2}
                                 Reads the charger and logs what it would do, plus every start/stop and current change made by the app or Tibber. Use this first to verify phase mapping and to see how your scheduler behaves.
                             {:else if configuration.ge.mo == 0}
                                 Lowers and raises the charger's temporary current limit to keep each phase under the main fuse. Start/stop is left entirely to the app/Tibber. If even 6 A is too much, the charger is held at 6 A (the lowest a car can be told to charge), so the fuse may be briefly overloaded.
+                            {:else if configuration.ge.mo == 3}
+                                amsleser owns start/stop: it charges in the cheapest price slots before the ready-by time, pauses while the fuse budget is below 6 A (resuming after 2 minutes with at least 8 A, at least 5 minutes later) and re-plans around those pauses. Stops when the car stops by itself. Turn off smart charging in other apps (Tibber). Starting/stopping from the go-e app overrides the plan until the car is unplugged.
                             {:else}
                                 As "Limit current", but if even 6 A is too much the charger is paused. It is resumed automatically after at least 5 minutes, once at least 8 A has been available for 2 minutes. If the app/Tibber restarts charging during our pause we step back; after 3 such overrides in an hour, pausing is suspended for an hour.
                             {/if}
                         </p>
                     </div>
+                    {#if configuration.ge.mo == 3}
+                        <div class="my-1 grid grid-cols-3 gap-2">
+                            <label>
+                                Ready by (Mon–Fri)
+                                <input type="time" value={minutesToTime(configuration.ge.rw)} on:change={(e) => configuration.ge.rw = timeToMinutes(e.currentTarget.value, 360)} class="in-s"/>
+                            </label>
+                            <label>
+                                Ready by (Sat–Sun)
+                                <input type="time" value={minutesToTime(configuration.ge.re)} on:change={(e) => configuration.ge.re = timeToMinutes(e.currentTarget.value, 480)} class="in-s"/>
+                            </label>
+                            <label>
+                                Typical need
+                                <span class="flex"><input name="geet" bind:value={configuration.ge.et} type="number" min="1" max="150" class="in-f tr w-full"/><span class="in-post">kWh</span></span>
+                            </label>
+                        </div>
+                        <input type="hidden" name="gerw" value={configuration.ge.rw}/>
+                        <input type="hidden" name="gere" value={configuration.ge.re}/>
+                        <p class="text-xs text-gray-500">The plan books enough cheap slots for the typical need (+25% for pauses) at max current, then keeps topping up in cheap slots until the car stops by itself. A lower max current spreads charging over more slots.</p>
+                    {/if}
                     <div class="my-1 grid grid-cols-2 gap-2">
                         <label>
                             Max current

@@ -1662,6 +1662,9 @@ void AmsWebServer::handleSave() {
 		goe.peakLimitEnabled = server.hasArg(F("gepe")) && server.arg(F("gepe")) == F("true");
 		if(server.hasArg(F("gepl"))) goe.peakLimit = roundf(server.arg(F("gepl")).toFloat() * 1000.0f);
 		if(server.hasArg(F("gecf"))) goe.circuitFuse = server.arg(F("gecf")).toInt();
+		if(server.hasArg(F("gerw"))) goe.readyWeekday = server.arg(F("gerw")).toInt();
+		if(server.hasArg(F("gere"))) goe.readyWeekend = server.arg(F("gere")).toInt();
+		if(server.hasArg(F("geet"))) goe.energyTarget = server.arg(F("geet")).toInt();
 		if(server.hasArg(F("gex1"))) goe.phaseMap[0] = server.arg(F("gex1")).toInt();
 		if(server.hasArg(F("gex2"))) goe.phaseMap[1] = server.arg(F("gex2")).toInt();
 		if(server.hasArg(F("gex3"))) goe.phaseMap[2] = server.arg(F("gex3")).toInt();

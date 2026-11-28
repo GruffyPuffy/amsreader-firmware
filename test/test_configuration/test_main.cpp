@@ -9,6 +9,7 @@
 #include "GoECharger.h"
 #include "GoEPauseController.h"
 #include "ElprisetJustNuParser.h"
+#include "GoESchedule.h"
 #include <string>
 
 void setUp(void) {
@@ -259,14 +260,20 @@ void test_goe_circuit_fuse_defaults_migrates_and_validates(void) {
     GoEChargerConfig goe;
     configuration.getGoEChargerConfig(goe);
     TEST_ASSERT_EQUAL_UINT8(16, goe.circuitFuse);
+    TEST_ASSERT_EQUAL_UINT16(360, goe.readyWeekday);
+    TEST_ASSERT_EQUAL_UINT16(480, goe.readyWeekend);
+    TEST_ASSERT_EQUAL_UINT8(15, goe.energyTarget);
 
     // A config saved before the field existed has no marker byte.
     strcpy(goe.host, "charger.local");
     goe.circuitFuse = 0;
     goe.circuitMagic = 0;
+    goe.readyWeekday = 0xFFFF;
+    goe.scheduleMagic = 0;
     EEPROM.put(CONFIG_GOE_START, goe);
     configuration.getGoEChargerConfig(goe);
     TEST_ASSERT_EQUAL_UINT8(16, goe.circuitFuse);
+    TEST_ASSERT_EQUAL_UINT16(360, goe.readyWeekday);
 
     goe.circuitFuse = 0;   // explicitly not used
     configuration.setGoEChargerConfig(goe);
@@ -339,6 +346,50 @@ void test_elpriset_parser_handles_arbitrary_chunk_boundaries(void) {
     }
 }
 
+// 2026-11-27 is a Friday; times are local seconds since epoch.
+static const time_t FRI = 1795737600; // 2026-11-27 00:00
+void test_goe_deadline_uses_weekday_and_weekend_times(void) {
+    TEST_ASSERT_EQUAL(FRI + 6 * 3600, goeNextDeadlineLocal(FRI + 1 * 3600, 360, 480));          // Fri 01:00 -> Fri 06:00
+    TEST_ASSERT_EQUAL(FRI + 86400 + 8 * 3600, goeNextDeadlineLocal(FRI + 22 * 3600, 360, 480)); // Fri 22:00 -> Sat 08:00
+    TEST_ASSERT_EQUAL(FRI + 2 * 86400 + 8 * 3600, goeNextDeadlineLocal(FRI + 86400 + 9 * 3600, 360, 480)); // Sat 09:00 -> Sun 08:00
+    TEST_ASSERT_EQUAL(FRI + 3 * 86400 + 6 * 3600, goeNextDeadlineLocal(FRI + 2 * 86400 + 20 * 3600, 360, 480)); // Sun 20:00 -> Mon 06:00
+}
+
+void test_goe_slots_needed_includes_buffer(void) {
+    // 16 kWh at 4.1 kW in 15-min slots: 15.6 slots, +25% -> 20 slots
+    TEST_ASSERT_EQUAL_UINT16(20, goeSlotsNeeded(16000, 4140, 15, 25));
+    TEST_ASSERT_EQUAL_UINT16(0, goeSlotsNeeded(0, 4140, 15, 25));
+}
+
+void test_goe_plan_picks_cheapest_and_prefers_known_prices(void) {
+    float prices[8] = { 3.0f, 1.0f, 2.0f, 1.0f, NAN, NAN, 0.5f, 4.0f };
+    bool chosen[8];
+    TEST_ASSERT_EQUAL_UINT16(3, goePlanCheapest(prices, 8, 3, chosen));
+    TEST_ASSERT_TRUE(chosen[6]);
+    TEST_ASSERT_TRUE(chosen[1]);
+    TEST_ASSERT_TRUE(chosen[3]);
+    TEST_ASSERT_FALSE(chosen[4]);   // unknown counts as the average (~1.9)
+
+    float none[4] = { NAN, NAN, NAN, NAN };
+    goePlanCheapest(none, 4, 2, chosen);
+    TEST_ASSERT_TRUE(chosen[0]);
+    TEST_ASSERT_TRUE(chosen[1]);
+    TEST_ASSERT_FALSE(chosen[2]);
+
+    TEST_ASSERT_EQUAL_UINT16(4, goePlanCheapest(prices, 4, 9, chosen)); // capped at the window
+}
+
+void test_goe_fuse_gate_waits_for_lasting_headroom(void) {
+    GoEFuseGate gate;
+    TEST_ASSERT_FALSE(gate.update(1 * S, 7));
+    TEST_ASSERT_TRUE(gate.update(2 * S, 5));         // boiler starts
+    TEST_ASSERT_TRUE(gate.update(3 * M, 9));         // headroom, but not for 2 min yet
+    TEST_ASSERT_TRUE(gate.update(4 * M, 7));         // dips below 8 A again
+    TEST_ASSERT_TRUE(gate.update(5 * M, 9));
+    TEST_ASSERT_TRUE(gate.update(6 * M, 9));
+    TEST_ASSERT_FALSE(gate.update(7 * M, 9));        // 2 min at >= 8 A and >= 5 min blocked
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unchanged_network_config_does_not_mark_network_changed);
@@ -363,5 +414,9 @@ int main(void) {
     RUN_TEST(test_elpriset_averaged_to_hours_and_dst_day);
     RUN_TEST(test_elpriset_eur_negative_and_rejects_bad_input);
     RUN_TEST(test_elpriset_parser_handles_arbitrary_chunk_boundaries);
+    RUN_TEST(test_goe_deadline_uses_weekday_and_weekend_times);
+    RUN_TEST(test_goe_slots_needed_includes_buffer);
+    RUN_TEST(test_goe_plan_picks_cheapest_and_prefers_known_prices);
+    RUN_TEST(test_goe_fuse_gate_waits_for_lasting_headroom);
     return UNITY_END();
 }

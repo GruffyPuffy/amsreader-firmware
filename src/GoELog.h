@@ -30,6 +30,15 @@
 #define GOE_EV_CAR_DONE      18  // car stopped drawing although allowed (target SoC, car schedule): a=session Wh/100
 #define GOE_EV_REASON        19  // go-e modelStatus changed: a=old, b=new
 #define GOE_EV_OVER_MAX      20  // charger setting/effective current above our max: a=amp, b=effective
+#define GOE_EV_SCHED_ON      21  // schedule started charging: a=price in 1/100, b=safe current
+#define GOE_EV_SCHED_OFF     22  // schedule stopped charging: a=GOE_OFF_* reason, b=safe current
+#define GOE_EV_MANUAL        23  // start/stop changed by someone else in schedule mode: a=frc
+#define GOE_EV_PLAN          24  // new plan: a=slots, b=energy to deliver in 1/10 kWh
+
+#define GOE_OFF_NOT_PLANNED 1
+#define GOE_OFF_FUSE        2
+#define GOE_OFF_DONE        3
+#define GOE_OFF_NO_CAR      4
 
 struct GoEEvent {
     uint32_t time;   // epoch seconds, 0 if clock not set

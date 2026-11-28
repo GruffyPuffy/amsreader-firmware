@@ -908,6 +908,14 @@ static bool validGoEPhaseMap(const uint8_t phaseMap[3]) {
 }
 
 static void normalizeGoEChargerConfig(GoEChargerConfig& config) {
+	if(config.scheduleMagic != 0x53) {
+		config.readyWeekday = 360;
+		config.readyWeekend = 480;
+		config.energyTarget = 15;
+	}
+	if(config.readyWeekday >= 1440) config.readyWeekday = 360;
+	if(config.readyWeekend >= 1440) config.readyWeekend = 480;
+	if(config.energyTarget == 0 || config.energyTarget > 150) config.energyTarget = 15;
 	if(config.circuitMagic != 0x46) {
 		config.circuitFuse = 16;
 	}
@@ -935,7 +943,7 @@ static void normalizeGoEChargerConfig(GoEChargerConfig& config) {
 	if(config.updateInterval < 2 || config.updateInterval > 60) config.updateInterval = 5;
 	if(config.meterTimeout < 10 || config.meterTimeout > 120) config.meterTimeout = 30;
 	if(config.peakLimit < 1000 || config.peakLimit > 50000) config.peakLimit = 8000;
-	if(config.mode > GOE_MODE_MONITOR) config.mode = GOE_MODE_LIMIT;
+	if(config.mode > GOE_MODE_SCHEDULE) config.mode = GOE_MODE_LIMIT;
 	if(!validGoEPhaseMap(config.phaseMap)) {
 		config.phaseMap[0] = 0;
 		config.phaseMap[1] = 1;
@@ -944,6 +952,7 @@ static void normalizeGoEChargerConfig(GoEChargerConfig& config) {
 	config.magic = 0x47;
 	config.peakMagic = 0x50;
 	config.circuitMagic = 0x46;
+	config.scheduleMagic = 0x53;
 	if(strlen(config.host) == 0) config.enabled = false;
 }
 
@@ -976,6 +985,9 @@ bool AmsConfiguration::setGoEChargerConfig(GoEChargerConfig& config) {
 		goeChanged |= config.peakLimitEnabled != existing.peakLimitEnabled;
 		goeChanged |= config.peakLimit != existing.peakLimit;
 		goeChanged |= config.circuitFuse != existing.circuitFuse;
+		goeChanged |= config.readyWeekday != existing.readyWeekday;
+		goeChanged |= config.readyWeekend != existing.readyWeekend;
+		goeChanged |= config.energyTarget != existing.energyTarget;
 		goeChanged |= memcmp(config.phaseMap, existing.phaseMap, sizeof(config.phaseMap)) != 0;
 	} else {
 		goeChanged = true;
@@ -1001,6 +1013,10 @@ void AmsConfiguration::clearGoEChargerConfig(GoEChargerConfig& config) {
 	config.peakMagic = 0x50;
 	config.circuitFuse = 16;
 	config.circuitMagic = 0x46;
+	config.readyWeekday = 360;
+	config.readyWeekend = 480;
+	config.energyTarget = 15;
+	config.scheduleMagic = 0x53;
 }
 
 bool AmsConfiguration::isGoEChargerConfigChanged() {

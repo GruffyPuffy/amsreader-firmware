@@ -8,7 +8,7 @@
     $: currents = charger?.c ?? [0, 0, 0];
     $: voltages = charger?.u ?? [0, 0, 0];
 
-    const modes = { 0: "Limit current", 1: "Limit + pause", 2: "Monitor only" };
+    const modes = { 0: "Limit current", 1: "Limit + pause", 2: "Monitor only", 3: "Schedule" };
     const forceStates = { 0: "Neutral", 1: "Off", 2: "On" };
     const forceHelp = {
         0: "charger/app decides",
@@ -72,6 +72,25 @@
         16: "Cable lock stuck locked"
     };
 
+    const offReasons = { 1: "waiting for a cheaper slot", 2: "fuse budget below 6 A", 3: "car is done", 4: "no car" };
+    function hhmm(epoch) {
+        return new Date(epoch * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+    function day(epoch) {
+        return new Date(epoch * 1000).toLocaleDateString([], { weekday: "short" });
+    }
+    $: sch = charger?.sch;
+    $: planRuns = (sch?.runs ?? []).map(r => {
+        const start = sch.st + r[0] * sch.res * 60;
+        return { start, end: start + r[1] * sch.res * 60, now: r[0] == 0 };
+    });
+    $: scheduleState = !sch ? null
+        : sch.ov ? (t.sch_manual ?? "Manual (app)")
+        : sch.done ? (t.done ?? "Done (car stopped)")
+        : sch.now && sch.blk ? (t.sch_fuse ?? "Paused – fuse")
+        : sch.now ? (t.sch_charging ?? "Charging (planned)")
+        : (t.sch_waiting ?? "Waiting for cheap slot");
+
     function force(v) { return t.force?.[v] ?? forceStates[v] ?? v; }
     function car(v) { return t.car_state?.[v] ?? carStates[v] ?? carStates[0]; }
 
@@ -97,6 +116,10 @@
             case 18: return `Car stopped by itself (target SoC/schedule), ${(a / 10).toFixed(1)} kWh this session`;
             case 19: return `Charger reason: ${reason(a)} → ${reason(b)}`;
             case 20: return `Charger allows more than our max: setting ${a} A, effective ${b} A`;
+            case 21: return `Schedule started charging (${(a / 100).toFixed(2)}/kWh, budget ${b} A)`;
+            case 22: return `Schedule stopped charging: ${offReasons[a] ?? a} (budget ${b} A)`;
+            case 23: return `Start/stop changed in the app (${force(a)}); plan paused until unplugged`;
+            case 24: return `New plan: ${a} slots for ${(b / 10).toFixed(1)} kWh`;
         }
         return `Event ${code}`;
     }
@@ -111,7 +134,8 @@
         return "up " + Math.round(e[1] / 60) + "m";
     }
 
-    $: operatingState = charger?.done
+    $: operatingState = scheduleState && charger?.car >= 2 && charger?.car <= 5 ? scheduleState
+        : charger?.done
         ? (t.done ?? "Done (car stopped)")
         : charger?.frc == 1
         ? (charger?.op ? (t.paused_by_us ?? "Paused by amsleser") : (t.paused_external ?? "Blocked (app/Tibber)"))
@@ -170,6 +194,27 @@
                 {t.budget_marks ?? "Solid mark: 6 A minimum, dashed: our max."}
             </div>
         </div>
+
+        {#if sch}
+            <div class="mb-3 text-xs">
+                <div class="flex justify-between">
+                    <span class="text-gray-500">{t.plan ?? "Plan"}</span>
+                    <span>{t.ready_by ?? "Ready by"} <strong>{day(sch.dl)} {hhmm(sch.dl)}</strong></span>
+                </div>
+                {#if charger.car >= 2 && charger.car <= 5 && !sch.done && !sch.ov}
+                    <div class="text-gray-500">~{(sch.need / 1000).toFixed(1)} kWh {t.to_go ?? "to go"} · {sch.cnt} × {sch.res} min</div>
+                    <div class="flex flex-wrap gap-1 mt-1">
+                        {#each planRuns as r}
+                            <span class={r.now ? "bd-on" : "bd-off"}>{hhmm(r.start)}–{hhmm(r.end)}</span>
+                        {:else}
+                            <span class="text-gray-500">{t.no_plan ?? "No slots planned"}</span>
+                        {/each}
+                    </div>
+                {:else if !(charger.car >= 2 && charger.car <= 5)}
+                    <div class="text-gray-500">{t.plan_on_plugin ?? "Plans when a car is plugged in"}</div>
+                {/if}
+            </div>
+        {/if}
 
         <div class="grid grid-cols-2 gap-x-4 gap-y-3">
             <div>

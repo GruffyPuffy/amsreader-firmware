@@ -193,7 +193,7 @@ String AmsJsonGenerator::generateServicesJson(const ServiceStatusContext& ctx) {
 #if defined(GOE_CHARGER)
 size_t AmsJsonGenerator::generateGoEChargerJson(GoECharger* charger, char* buf, size_t size) {
     if(charger == NULL) return snprintf_P(buf, size, PSTR("null"));
-    int pos = snprintf_P(buf, size, PSTR("{\"mode\":%u,\"l\":%u,\"safe\":%u,\"av\":[%.1f,%.1f,%.1f],\"mf\":%u,\"hm\":%u,\"cf\":%u,\"a\":%u,\"amp\":%u,\"ama\":%u,\"c\":[%.1f,%.1f,%.1f],\"u\":[%.0f,%.0f,%.0f],\"pw\":%.0f,\"frc\":%u,\"fu\":%s,\"op\":%s,\"su\":%s,\"b\":%s,\"car\":%u,\"ms\":%u,\"done\":%s,\"mx\":%u,\"om\":%s,\"ce\":%u,\"alw\":%s,\"cl\":%u,\"cus\":%u,\"wh\":%.1f,\"pnp\":%u,\"psm\":%u,\"tmp\":%.1f,\"pe\":%s,\"pa\":%s,\"pt\":%u,\"pl\":%u,\"fl\":%u,\"hl\":%.3f,\"pp\":%u,\"bc\":%u,\"err\":%d,\"ev\":["),
+    int pos = snprintf_P(buf, size, PSTR("{\"mode\":%u,\"l\":%u,\"safe\":%u,\"av\":[%.1f,%.1f,%.1f],\"mf\":%u,\"hm\":%u,\"cf\":%u,\"a\":%u,\"amp\":%u,\"ama\":%u,\"c\":[%.1f,%.1f,%.1f],\"u\":[%.0f,%.0f,%.0f],\"pw\":%.0f,\"frc\":%u,\"fu\":%s,\"op\":%s,\"su\":%s,\"b\":%s,\"car\":%u,\"ms\":%u,\"done\":%s,\"mx\":%u,\"om\":%s,\"ce\":%u,\"alw\":%s,\"cl\":%u,\"cus\":%u,\"wh\":%.1f,\"pnp\":%u,\"psm\":%u,\"tmp\":%.1f,\"pe\":%s,\"pa\":%s,\"pt\":%u,\"pl\":%u,\"fl\":%u,\"hl\":%.3f,\"pp\":%u,\"bc\":%u,\"err\":%d,"),
         charger->getMode(),
         charger->getCurrentLimit(),
         charger->getSafeCurrent(),
@@ -234,6 +234,29 @@ size_t AmsJsonGenerator::generateGoEChargerJson(GoECharger* charger, char* buf, 
         charger->getProjectedHourPower(),
         charger->getBindingConstraint(),
         charger->getLastError());
+    if(charger->getMode() == GOE_MODE_SCHEDULE && pos > 0 && (size_t) pos < size) {
+        pos += snprintf_P(buf + pos, size - pos, PSTR("\"sch\":{\"now\":%s,\"blk\":%s,\"ov\":%s,\"done\":%s,\"dl\":%lu,\"need\":%.0f,\"cnt\":%u,\"res\":%u,\"st\":%lu,\"runs\":["),
+            charger->isScheduledNow() ? "true" : "false",
+            charger->isFuseBlocked() ? "true" : "false",
+            charger->isManualOverride() ? "true" : "false",
+            charger->isCarDone() ? "true" : "false",
+            (unsigned long) charger->getDeadline(),
+            charger->getRemainingWh(),
+            charger->getPlannedCount(),
+            charger->getSlotMinutes(),
+            (unsigned long) charger->getPlanStart());
+        uint8_t runs = 0;
+        uint16_t slots = charger->getPlanSlots();
+        for(uint16_t i = 0; i < slots && runs < 24 && (size_t) pos < size; i++) {
+            if(!charger->isPlanned(i) || (i > 0 && charger->isPlanned(i - 1))) continue;
+            uint16_t len = 1;
+            while(i + len < slots && charger->isPlanned(i + len)) len++;
+            pos += snprintf_P(buf + pos, size - pos, PSTR("%s[%u,%u]"), runs == 0 ? "" : ",", i, len);
+            runs++;
+        }
+        if((size_t) pos < size) pos += snprintf_P(buf + pos, size - pos, PSTR("]},"));
+    }
+    if(pos > 0 && (size_t) pos < size) pos += snprintf_P(buf + pos, size - pos, PSTR("\"ev\":["));
     const GoELog& log = charger->getLog();
     for(uint8_t i = 0; i < log.count() && pos > 0 && (size_t) pos < size; i++) {
         const GoEEvent& e = log.get(i);
@@ -537,7 +560,7 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 	);
 
 	// Local go-eCharger load balancing
-	EMIT(PSTR(",\"ge\":{\"e\":%s,\"h\":\"%s\",\"p\":%u,\"m\":%u,\"r\":%u,\"i\":%u,\"t\":%u,\"mo\":%u,\"pe\":%s,\"pl\":%.1f,\"cf\":%u,\"x\":[%u,%u,%u]}"),
+	EMIT(PSTR(",\"ge\":{\"e\":%s,\"h\":\"%s\",\"p\":%u,\"m\":%u,\"r\":%u,\"i\":%u,\"t\":%u,\"mo\":%u,\"pe\":%s,\"pl\":%.1f,\"cf\":%u,\"rw\":%u,\"re\":%u,\"et\":%u,\"x\":[%u,%u,%u]}"),
 		goe.enabled ? "true" : "false",
 		goe.host,
 		goe.port,
@@ -549,6 +572,9 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 		goe.peakLimitEnabled ? "true" : "false",
 		goe.peakLimit / 1000.0f,
 		goe.circuitFuse,
+		goe.readyWeekday,
+		goe.readyWeekend,
+		goe.energyTarget,
 		goe.phaseMap[0], goe.phaseMap[1], goe.phaseMap[2]
 	);
 

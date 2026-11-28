@@ -302,6 +302,7 @@ struct ZmartChargeConfig {
 #define GOE_MODE_LIMIT   0 // Only lower/raise the temporary current limit; never start/stop
 #define GOE_MODE_PAUSE   1 // As LIMIT, plus pause when even 6 A is too much; resumes automatically
 #define GOE_MODE_MONITOR 2 // Read and log only; never write to the charger
+#define GOE_MODE_SCHEDULE 3 // Plan charging by price before a ready-by time; owns start/stop
 
 struct GoEChargerConfig {
 	bool enabled;
@@ -319,7 +320,11 @@ struct GoEChargerConfig {
 	uint8_t peakMagic;
 	uint8_t circuitFuse; // fuse on the circuit feeding the charger, 0 = not used
 	uint8_t circuitMagic;
-}; // 84
+	uint16_t readyWeekday; // minutes after local midnight
+	uint16_t readyWeekend;
+	uint8_t energyTarget; // expected kWh per session
+	uint8_t scheduleMagic;
+}; // 90
 
 class AmsConfiguration {
 public:

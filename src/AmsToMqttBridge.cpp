@@ -888,7 +888,7 @@ void loop() {
 				ws.setGoECharger(goeCharger);
 				config.ackGoEChargerConfig();
 			}
-			if(goeCharger != NULL) goeCharger->loop(meterState, meterConfig.mainFuse, &ea);
+			if(goeCharger != NULL) goeCharger->loop(meterState, meterConfig.mainFuse, &ea, ps, tz);
 			#endif
 			start = millis();
 			handleUiLanguage();

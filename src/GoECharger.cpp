@@ -15,6 +15,8 @@
 #include "EnergyAccounting.h"
 #include "LittleFS.h"
 #include "AmsStorage.h"
+#include "PriceService.h"
+#include "LocalDay.h"
 
 #define GOE_ERROR_JSON              -100
 #define GOE_ERROR_RESPONSE          -101
@@ -35,6 +37,17 @@ GoECharger::GoECharger(Print* debugger) : debugger(debugger) {
 }
 
 void GoECharger::configure(const GoEChargerConfig& newConfig) {
+    // Leaving schedule mode hands start/stop back to the charger (Neutral).
+    if(config.mode == GOE_MODE_SCHEDULE && newConfig.mode != GOE_MODE_SCHEDULE && scheduleForce >= 0) {
+        pendingNeutral = true;
+    }
+    if(newConfig.mode == GOE_MODE_SCHEDULE && config.mode != GOE_MODE_SCHEDULE) {
+        scheduleForce = -1;
+        manualOverride = false;
+        fuseGate.reset();
+    }
+    plannedForWh = -1;
+    planStart = 0;
     config = newConfig;
     lastAttempt = 0;
     lastMeterReading = 0;
@@ -75,7 +88,7 @@ bool GoECharger::meterIsUsable(AmsData& meter, uint16_t mainFuse, uint64_t now) 
     return true;
 }
 
-void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accounting) {
+void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accounting, PriceService* prices, Timezone* tz) {
     uint64_t now = millis64();
     if(lastAttempt != 0 && now - lastAttempt < ((uint64_t) config.updateInterval * 1000)) return;
     lastAttempt = now;
@@ -211,7 +224,21 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
     }
     belowMinimum = below;
 
-    if(config.mode == GOE_MODE_MONITOR) {
+    if(pendingNeutral && config.mode != GOE_MODE_SCHEDULE) {
+        if(writeForce(GOE_FORCE_NEUTRAL)) {
+            pendingNeutral = false;
+            scheduleForce = -1;
+            log.add(GOE_EV_RELEASE, GOE_FORCE_NEUTRAL);
+        }
+    }
+
+    if(config.mode == GOE_MODE_SCHEDULE) {
+        if(pause.ownsPause()) {
+            pause.confirmResume();
+            clearPauseState();
+        }
+        runSchedule(now, safe, prices, tz);
+    } else if(config.mode == GOE_MODE_MONITOR) {
         currentLimit = 0;
         if(pause.ownsPause()) release();
     } else {
@@ -251,6 +278,124 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
 
     writeSnapshot(now, meter, snapshotNow);
     if(!meterOk) lastError = meterError;
+}
+
+bool GoECharger::writeForce(uint8_t value) {
+    if(setValues(-1, value)) {
+        noteOwnForce(value);
+        return true;
+    }
+    log.add(GOE_EV_WRITE_FAILED, lastError, value);
+    return false;
+}
+
+void GoECharger::runSchedule(uint64_t now, uint8_t safe, PriceService* prices, Timezone* tz) {
+    bool connected = carState >= 2 && carState <= 5;
+
+    // Anyone else changing start/stop (app, button) takes over until the car
+    // is unplugged; we keep capping the current.
+    if(connected && !manualOverride && scheduleForce >= 0 && forceState != scheduleForce) {
+        manualOverride = true;
+        scheduledNow = false;
+        log.add(GOE_EV_MANUAL, forceState);
+    }
+    if(!connected) {
+        manualOverride = false;
+        sessionDone = false;
+    } else if(carDone) {
+        sessionDone = true;
+    }
+    if(manualOverride) {
+        regulate(now, safe);
+        return;
+    }
+
+    bool blocked = fuseGate.update(now, safe);
+    uint8_t reason = 0;
+    if(!connected) {
+        reason = GOE_OFF_NO_CAR;
+        planSlots = plannedCount = 0;
+        plannedForWh = -1;
+        remainingWh = 0;
+        scheduledNow = false;
+    } else if(sessionDone) {
+        reason = GOE_OFF_DONE;
+        scheduledNow = false;
+    } else {
+        updatePlan(prices, tz);
+        if(!scheduledNow) reason = GOE_OFF_NOT_PLANNED;
+        else if(blocked) reason = GOE_OFF_FUSE;
+    }
+
+    uint8_t desired = reason == 0 ? GOE_FORCE_ON : GOE_FORCE_OFF;
+    if(desired != forceState || scheduleForce < 0) {
+        if(writeForce(desired)) {
+            scheduleForce = desired;
+            if(desired == GOE_FORCE_ON) {
+                float price = scheduledNow && planSlots > 0 && !isnan(planPrices[0]) ? planPrices[0] : 0;
+                log.add(GOE_EV_SCHED_ON, (int16_t) roundf(price * 100), safe);
+            } else {
+                log.add(GOE_EV_SCHED_OFF, reason, safe);
+            }
+        }
+    }
+    offReason = reason;
+    if(desired == GOE_FORCE_ON) regulate(now, safe);
+}
+
+void GoECharger::updatePlan(PriceService* prices, Timezone* tz) {
+    float target = config.energyTarget * 1000.0f - sessionEnergy;
+    // Past the expected need, keep topping up in cheap slots until the car
+    // stops by itself (its own charge limit decides).
+    remainingWh = target > 0 ? target : 2000.0f;
+
+    time_t nowUtc = time(nullptr);
+    if(tz == NULL || nowUtc < 1600000000) {
+        // No clock: charge right away rather than not at all.
+        scheduledNow = true;
+        planSlots = plannedCount = 0;
+        return;
+    }
+
+    bool havePrices = prices != NULL && prices->hasAnyPrice();
+    slotMinutes = havePrices ? prices->getResolutionInMinutes() : 15;
+    uint32_t slotSeconds = (uint32_t) slotMinutes * 60;
+    time_t midnight = localMidnightUtc(tz, nowUtc);
+    uint16_t currentIndex = (nowUtc - midnight) / slotSeconds;
+    time_t start = midnight + (time_t) currentIndex * slotSeconds;
+
+    if(start == planStart && fabsf(remainingWh - plannedForWh) < 500) return;
+
+    deadline = tz->toUTC(goeNextDeadlineLocal(tz->toLocal(nowUtc), config.readyWeekday, config.readyWeekend));
+    uint32_t window = deadline > start ? (uint32_t) (deadline - start) : 0;
+    uint16_t slots = window / slotSeconds;
+    if(slots == 0) slots = 1;
+    if(slots > GOE_SCHEDULE_MAX_SLOTS) slots = GOE_SCHEDULE_MAX_SLOTS;
+
+    for(uint16_t i = 0; i < slots; i++) {
+        uint16_t index = currentIndex + i;
+        float p = NAN;
+        if(havePrices && index <= 255) {
+            float v = prices->getPricePoint(PRICE_DIRECTION_IMPORT, index);
+            if(v != PRICE_NO_VALUE) p = v;
+        }
+        planPrices[i] = p;
+    }
+
+    uint8_t phases = phaseSwitchMode == 1 ? 1 : 3;
+    float powerW = phases * 230.0f * config.maxCurrent;
+    uint16_t needed = goeSlotsNeeded(remainingWh, powerW, slotMinutes, 25);
+    uint16_t previousCount = plannedCount;
+    plannedCount = goePlanCheapest(planPrices, slots, needed, plan);
+    planSlots = slots;
+    bool firstPlan = plannedForWh < 0;
+    planStart = start;
+    plannedForWh = remainingWh;
+    scheduledNow = plan[0];
+
+    if(firstPlan || previousCount != plannedCount) {
+        log.add(GOE_EV_PLAN, plannedCount, (int16_t) roundf(remainingWh / 100.0f));
+    }
 }
 
 void GoECharger::regulate(uint64_t now, uint8_t safe) {
@@ -319,10 +464,10 @@ void GoECharger::writeSnapshot(uint64_t now, AmsData& meter, bool force) {
     if(!force && lastSnapshot != 0 && now - lastSnapshot < interval) return;
     lastSnapshot = now;
 
-    char info[160];
+    char info[192];
     snprintf_P(info, sizeof(info),
-        PSTR("mode=%u car=%u ms=%u frc=%u amp=%u tcl=%u safe=%u safe_main=%u fuse=%u hour=%u meter=%.1f/%.1f/%.1f charger=%.1f/%.1f/%.1f p=%.0f"),
-        config.mode, carState, modelStatus, forceState, requestedCurrent, currentLimit, safeCurrent, mainSafeCurrent,
+        PSTR("mode=%u sch=%u/%u car=%u ms=%u frc=%u amp=%u tcl=%u safe=%u safe_main=%u fuse=%u hour=%u meter=%.1f/%.1f/%.1f charger=%.1f/%.1f/%.1f p=%.0f"),
+        config.mode, scheduledNow ? 1 : 0, offReason, carState, modelStatus, forceState, requestedCurrent, currentLimit, safeCurrent, mainSafeCurrent,
         fuseCurrentLimit, peakCurrentLimit,
         meter.getL1Current(), meter.getL2Current(), meter.getL3Current(),
         chargerCurrent[0], chargerCurrent[1], chargerCurrent[2], chargerPower);
@@ -467,6 +612,11 @@ bool GoECharger::setValues(int16_t limit, int8_t newForceState) {
 }
 
 void GoECharger::release() {
+    if(scheduleForce >= 0) {
+        // Disabled while in schedule mode: let the charger decide again.
+        if(writeForce(GOE_FORCE_NEUTRAL)) log.add(GOE_EV_RELEASE, GOE_FORCE_NEUTRAL);
+        scheduleForce = -1;
+    }
     if(pause.ownsPause()) {
         float current[3];
         uint8_t phases = 0;
