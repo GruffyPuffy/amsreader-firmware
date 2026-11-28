@@ -218,6 +218,7 @@ private:
     time_t deadline = 0;
     float remainingWh = 0;
     float plannedForWh = -1;
+    int16_t plannedLastKnown = -2; // last known price point when planned; re-plan when prices arrive
     bool scheduledNow = false;
     bool manualOverride = false;
     bool sessionDone = false; // latched until unplugged; car-done detection needs charging allowed

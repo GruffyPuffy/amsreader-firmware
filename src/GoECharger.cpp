@@ -47,6 +47,7 @@ void GoECharger::configure(const GoEChargerConfig& newConfig) {
         fuseGate.reset();
     }
     plannedForWh = -1;
+    plannedLastKnown = -2;
     planStart = 0;
     config = newConfig;
     lastAttempt = 0;
@@ -364,7 +365,9 @@ void GoECharger::updatePlan(PriceService* prices, Timezone* tz) {
     uint16_t currentIndex = (nowUtc - midnight) / slotSeconds;
     time_t start = midnight + (time_t) currentIndex * slotSeconds;
 
-    if(start == planStart && fabsf(remainingWh - plannedForWh) < 500) return;
+    int16_t lastKnown = havePrices ? prices->getLastKnownPricePoint(PRICE_DIRECTION_IMPORT) : -1;
+    if(start == planStart && lastKnown == plannedLastKnown && fabsf(remainingWh - plannedForWh) < 500) return;
+    plannedLastKnown = lastKnown;
 
     deadline = tz->toUTC(goeNextDeadlineLocal(tz->toLocal(nowUtc), config.readyWeekday, config.readyWeekend));
     uint32_t window = deadline > start ? (uint32_t) (deadline - start) : 0;
