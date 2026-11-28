@@ -361,6 +361,13 @@ void GoECharger::updatePlan(PriceService* prices, Timezone* tz) {
     }
 
     bool havePrices = prices != NULL && prices->hasAnyPrice();
+    if(!havePrices && prices != NULL && millis64() < 300000) {
+        // Just booted: give the price service time to fetch before falling
+        // back to charging right away.
+        scheduledNow = false;
+        planSlots = plannedCount = 0;
+        return;
+    }
     slotMinutes = havePrices ? prices->getResolutionInMinutes() : 15;
     uint32_t slotSeconds = (uint32_t) slotMinutes * 60;
     time_t midnight = localMidnightUtc(tz, nowUtc);
