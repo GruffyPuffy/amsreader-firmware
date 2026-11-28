@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <math.h>
 #include <time.h>
+#include <limits.h>
 
 #define GOE_SCHEDULE_MAX_SLOTS 192
 
@@ -110,4 +111,103 @@ private:
     bool blocked = false;
     uint64_t blockedAt = 0;
     uint64_t okSince = 0;
+};
+
+#define GOE_HISTORY_SLOTS 96      // 24 h of 15-minute slots
+#define GOE_HISTORY_SLOT_SECONDS 900
+
+#define GOE_SLOT_CONNECTED 0x01   // car connected at some point in the slot
+#define GOE_SLOT_ALLOWED   0x02   // start/stop was On at some point
+#define GOE_SLOT_PLANNED   0x04   // the schedule had the slot planned
+#define GOE_SLOT_FUSE      0x08   // charging was held off by the fuse budget
+
+struct GoESlotRecord {
+    int16_t price;   // price per kWh in 1/1000, INT16_MIN if unknown
+    uint16_t wh;     // energy delivered in the slot
+    uint8_t flags;   // GOE_SLOT_*
+} __attribute__((packed));
+
+// Rolling 24 h history of what the charger did per 15-minute slot, so the
+// UI can show plan against outcome.
+class GoEHistory {
+public:
+    GoEHistory() { clear(); }
+
+    void clear() {
+        for(uint8_t i = 0; i < GOE_HISTORY_SLOTS; i++) records[i] = empty();
+        head = 0;
+        currentStart = 0;
+        current = empty();
+        lastSessionWh = -1;
+        whFraction = 0;
+    }
+
+    // Call regularly. `sessionWh` is the charger's energy since plug-in; it
+    // resets on a new session, which is detected as a decrease.
+    // Returns true when a slot was completed (worth persisting).
+    bool update(time_t now, float sessionWh, uint8_t flags, float price) {
+        time_t slotStart = now - (now % GOE_HISTORY_SLOT_SECONDS);
+        bool rolled = false;
+        if(currentStart == 0) {
+            currentStart = slotStart;
+        } else if(slotStart > currentStart) {
+            push(current);
+            // Gaps (device off) are filled with empty slots, at most a day.
+            time_t gap = (slotStart - currentStart) / GOE_HISTORY_SLOT_SECONDS - 1;
+            for(time_t i = 0; i < gap && i < GOE_HISTORY_SLOTS; i++) push(empty());
+            currentStart = slotStart;
+            current = empty();
+            rolled = true;
+        }
+
+        if(sessionWh >= 0) {
+            if(lastSessionWh >= 0) {
+                float delta = sessionWh >= lastSessionWh ? sessionWh - lastSessionWh : sessionWh;
+                whFraction += delta;
+                uint32_t whole = (uint32_t) whFraction;
+                whFraction -= whole;
+                uint32_t sum = current.wh + whole;
+                current.wh = sum > 65535 ? 65535 : sum;
+            }
+            lastSessionWh = sessionWh;
+        }
+        current.flags |= flags;
+        if(!isnan(price)) {
+            float milli = price * 1000.0f;
+            current.price = milli > 32767 ? 32767 : milli < -32767 ? -32767 : (int16_t) lroundf(milli);
+        }
+        return rolled;
+    }
+
+    // Completed slots, oldest first; index GOE_HISTORY_SLOTS - 1 ends where
+    // the current slot begins.
+    const GoESlotRecord& completed(uint8_t i) const { return records[(head + i) % GOE_HISTORY_SLOTS]; }
+    const GoESlotRecord& inProgress() const { return current; }
+    time_t currentSlotStart() const { return currentStart; }
+    time_t firstSlotStart() const { return currentStart == 0 ? 0 : currentStart - (time_t) GOE_HISTORY_SLOTS * GOE_HISTORY_SLOT_SECONDS; }
+
+    // Raw ring access for persistence.
+    GoESlotRecord* raw() { return records; }
+    uint8_t rawHead() const { return head; }
+    void restore(uint8_t newHead, time_t start) {
+        head = newHead % GOE_HISTORY_SLOTS;
+        currentStart = start;
+        current = empty();
+        lastSessionWh = -1;
+        whFraction = 0;
+    }
+
+private:
+    static GoESlotRecord empty() { GoESlotRecord r = { INT16_MIN, 0, 0 }; return r; }
+    void push(const GoESlotRecord& r) {
+        records[head] = r;
+        head = (head + 1) % GOE_HISTORY_SLOTS;
+    }
+
+    GoESlotRecord records[GOE_HISTORY_SLOTS];
+    uint8_t head;
+    time_t currentStart;
+    GoESlotRecord current;
+    float lastSessionWh;
+    float whFraction;
 };

@@ -12,6 +12,7 @@
     import RealtimePlot from '../lib/RealtimePlot.svelte';
     import PerPhasePlot from '../lib/PerPhasePlot.svelte';
     import GoEChargerTile from '../lib/GoEChargerTile.svelte';
+    import GoEPlanChart from '../lib/GoEPlanChart.svelte';
     import { dataStore, sysinfoStore, importPricesStore, exportPricesStore, dayPlotStore, monthPlotStore, temperaturesStore, tariffStore, getSysinfo } from '../lib/DataStores.js';
     import { translationsStore } from '../lib/TranslationService.js';
     import { onMount, onDestroy } from 'svelte';
@@ -37,6 +38,8 @@
     tariffStore.subscribe(v => tariffData = v);
 
     let goe = null;
+    let goePlan = null;
+    let goePlanFetched = 0;
     let goERefresh;
     async function getGoE() {
         if(!sysinfo?.goe) {
@@ -46,6 +49,12 @@
         try {
             const response = await fetch("goe.json");
             goe = response.ok ? await response.json() : null;
+            // The plan chart changes per 15-minute slot; once a minute is plenty.
+            if(goe && Date.now() - goePlanFetched > 60000) {
+                goePlanFetched = Date.now();
+                const plan = await fetch("goe-plan.json");
+                goePlan = plan.ok ? await plan.json() : null;
+            }
         } catch(e) {
             goe = null;
         }
@@ -141,6 +150,9 @@
         <div class="sm:col-span-2">
             <GoEChargerTile charger={goe} {translations}/>
         </div>
+    {/if}
+    {#if sysinfo.goe && goePlan}
+        <GoEPlanChart data={goePlan} {translations}/>
     {/if}
     {#if uiVisibility(sysinfo.ui.h, data.l1 && (data.l1.p > 0.01 || data.l2.p > 0.01 || data.l3.p > 0.01 || data.l1.q > 0.01 || data.l2.q > 0.01 || data.l3.q > 0.01))}
         <div class="cnt">

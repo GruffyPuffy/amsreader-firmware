@@ -23,5 +23,6 @@
 #define FILE_GOE_LOG "/goe.log"
 #define FILE_GOE_LOG_OLD "/goe.1.log"
 #define FILE_GOE_STATE "/goe.state"
+#define FILE_GOE_HISTORY "/goe.hist"
 
 #endif

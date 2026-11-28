@@ -89,6 +89,8 @@ public:
     uint16_t getPlannedCount() const { return plannedCount; }
     bool isPlanned(uint16_t slot) const { return slot < planSlots && plan[slot]; }
     float getRemainingWh() const { return remainingWh; }
+    float getPlanPrice(uint16_t slot) const { return slot < planSlots ? planPrices[slot] : NAN; }
+    const GoEHistory& getHistory() const { return history; }
 
     // Pure calculation kept public so its safety behaviour can be unit tested.
     static GoELoadCalculation calculateLimit(
@@ -151,6 +153,9 @@ private:
     void detectCarDone(uint64_t now);
     void noteOwnForce(uint8_t value);
     void writeSnapshot(uint64_t now, AmsData& meter, bool force);
+    void recordHistory(PriceService* prices);
+    void saveHistory();
+    void loadHistory();
     void savePauseState(uint8_t previousForce);
     void clearPauseState();
     void runSchedule(uint64_t now, uint8_t safe, PriceService* prices, Timezone* tz);
@@ -209,6 +214,7 @@ private:
     bool limitWriteFailing = false;
 
     GoEFuseGate fuseGate;
+    GoEHistory history;
     bool plan[GOE_SCHEDULE_MAX_SLOTS] = {};
     float planPrices[GOE_SCHEDULE_MAX_SLOTS] = {};
     uint16_t planSlots = 0;

@@ -138,6 +138,7 @@ void AmsWebServer::setup(AmsConfiguration* config, GpioConfig* gpioConfig, AmsDa
 	#if defined(GOE_CHARGER)
 	server.on(context + F("/goe.json"), HTTP_GET, std::bind(&AmsWebServer::goeJson, this));
 	server.on(context + F("/goe-log.csv"), HTTP_GET, std::bind(&AmsWebServer::goeLogDownload, this));
+	server.on(context + F("/goe-plan.json"), HTTP_GET, std::bind(&AmsWebServer::goePlanJson, this));
 	server.on(context + F("/goe-log-clear"), HTTP_POST, std::bind(&AmsWebServer::goeLogClear, this));
 	#endif
 	server.on(context + F("/save"), HTTP_POST, std::bind(&AmsWebServer::handleSave, this));
@@ -1103,6 +1104,55 @@ void AmsWebServer::goeJson() {
 	server.sendHeader(HEADER_EXPIRES, EXPIRES_OFF);
 	server.setContentLength(len);
 	server.send(200, MIME_JSON, buf);
+}
+
+// Past 24 h per 15-minute slot and the plan ahead, for the plan chart.
+// h: [price/1000 or null, Wh, flags] oldest first, the last entry is the
+// slot in progress. p: [price/1000 or null, planned] from ps onwards.
+void AmsWebServer::goePlanJson() {
+	if(!checkSecurity(2))
+		return;
+	if(goeCharger == NULL) {
+		notFound();
+		return;
+	}
+	const GoEHistory& h = goeCharger->getHistory();
+	server.sendHeader(HEADER_CACHE_CONTROL, CACHE_CONTROL_NO_CACHE);
+	server.sendHeader(HEADER_PRAGMA, PRAGMA_NO_CACHE);
+	server.sendHeader(HEADER_EXPIRES, EXPIRES_OFF);
+	server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+	server.send(200, MIME_JSON, "");
+
+	int pos = snprintf_P(buf, BUF_SIZE_COMMON, PSTR("{\"hr\":%u,\"hs\":%lu,\"h\":["),
+		GOE_HISTORY_SLOT_SECONDS / 60, (unsigned long) h.firstSlotStart());
+	for(uint8_t i = 0; i <= GOE_HISTORY_SLOTS; i++) {
+		const GoESlotRecord& r = i < GOE_HISTORY_SLOTS ? h.completed(i) : h.inProgress();
+		char price[8];
+		if(r.price == INT16_MIN) strcpy_P(price, PSTR("null"));
+		else snprintf_P(price, sizeof(price), PSTR("%d"), r.price);
+		pos += snprintf_P(buf + pos, BUF_SIZE_COMMON - pos, PSTR("%s[%s,%u,%u]"), i == 0 ? "" : ",", price, r.wh, r.flags);
+		if(pos > BUF_SIZE_COMMON - 64) {
+			server.sendContent(buf, pos);
+			pos = 0;
+		}
+	}
+	pos += snprintf_P(buf + pos, BUF_SIZE_COMMON - pos, PSTR("],\"pr\":%u,\"ps\":%lu,\"dl\":%lu,\"p\":["),
+		goeCharger->getSlotMinutes(), (unsigned long) goeCharger->getPlanStart(), (unsigned long) goeCharger->getDeadline());
+	uint16_t slots = goeCharger->getMode() == GOE_MODE_SCHEDULE ? goeCharger->getPlanSlots() : 0;
+	for(uint16_t i = 0; i < slots; i++) {
+		float p = goeCharger->getPlanPrice(i);
+		char price[8];
+		if(isnan(p)) strcpy_P(price, PSTR("null"));
+		else snprintf_P(price, sizeof(price), PSTR("%ld"), lroundf(p * 1000));
+		pos += snprintf_P(buf + pos, BUF_SIZE_COMMON - pos, PSTR("%s[%s,%u]"), i == 0 ? "" : ",", price, goeCharger->isPlanned(i) ? 1 : 0);
+		if(pos > BUF_SIZE_COMMON - 64) {
+			server.sendContent(buf, pos);
+			pos = 0;
+		}
+	}
+	pos += snprintf_P(buf + pos, BUF_SIZE_COMMON - pos, PSTR("]}"));
+	server.sendContent(buf, pos);
+	server.sendContent("");
 }
 
 void AmsWebServer::goeLogDownload() {

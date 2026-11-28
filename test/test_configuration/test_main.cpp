@@ -390,6 +390,34 @@ void test_goe_fuse_gate_waits_for_lasting_headroom(void) {
     TEST_ASSERT_FALSE(gate.update(7 * M, 9));        // 2 min at >= 8 A and >= 5 min blocked
 }
 
+void test_goe_history_accumulates_energy_per_slot(void) {
+    GoEHistory h;
+    time_t t0 = FRI + 22 * 3600;              // 22:00, slot boundary
+    h.update(t0, 0, GOE_SLOT_CONNECTED, 1.5f);
+    h.update(t0 + 300, 1000, GOE_SLOT_CONNECTED | GOE_SLOT_ALLOWED | GOE_SLOT_PLANNED, 1.5f);
+    TEST_ASSERT_TRUE(h.update(t0 + 900, 1050, GOE_SLOT_CONNECTED, 1.2f));   // rolls into 22:15
+    const GoESlotRecord& done = h.completed(GOE_HISTORY_SLOTS - 1);
+    TEST_ASSERT_EQUAL_UINT16(1000, done.wh);
+    TEST_ASSERT_EQUAL_INT16(1500, done.price);
+    TEST_ASSERT_EQUAL_UINT8(GOE_SLOT_CONNECTED | GOE_SLOT_ALLOWED | GOE_SLOT_PLANNED, done.flags);
+    TEST_ASSERT_EQUAL_UINT16(50, h.inProgress().wh);
+    TEST_ASSERT_EQUAL(t0 + 900, h.currentSlotStart());
+    TEST_ASSERT_EQUAL(t0 + 900 - GOE_HISTORY_SLOTS * 900, h.firstSlotStart());
+}
+
+void test_goe_history_handles_new_session_and_gaps(void) {
+    GoEHistory h;
+    time_t t0 = FRI + 22 * 3600;
+    h.update(t0, 5000, 0, NAN);
+    h.update(t0 + 60, 200, 0, NAN);           // new session: counter restarted at 0
+    TEST_ASSERT_EQUAL_UINT16(200, h.inProgress().wh);
+    h.update(t0 + 3 * 900 + 10, 300, 0, NAN); // two empty slots skipped (device off)
+    TEST_ASSERT_EQUAL_UINT16(200, h.completed(GOE_HISTORY_SLOTS - 3).wh);
+    TEST_ASSERT_EQUAL_UINT16(0, h.completed(GOE_HISTORY_SLOTS - 1).wh);
+    TEST_ASSERT_EQUAL_INT16(INT16_MIN, h.completed(GOE_HISTORY_SLOTS - 1).price);
+    TEST_ASSERT_EQUAL_UINT16(100, h.inProgress().wh);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unchanged_network_config_does_not_mark_network_changed);
@@ -418,5 +446,7 @@ int main(void) {
     RUN_TEST(test_goe_slots_needed_includes_buffer);
     RUN_TEST(test_goe_plan_picks_cheapest_and_prefers_known_prices);
     RUN_TEST(test_goe_fuse_gate_waits_for_lasting_headroom);
+    RUN_TEST(test_goe_history_accumulates_energy_per_slot);
+    RUN_TEST(test_goe_history_handles_new_session_and_gaps);
     return UNITY_END();
 }

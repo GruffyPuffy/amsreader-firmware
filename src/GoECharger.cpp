@@ -25,6 +25,7 @@
 #define GOE_ERROR_MAIN_FUSE          -104
 
 GoECharger::GoECharger(Print* debugger) : debugger(debugger) {
+    loadHistory();
     // A pause we owned before a reboot must still be handed back later.
     if(LittleFS.begin() && LittleFS.exists(FILE_GOE_STATE)) {
         File file = LittleFS.open(FILE_GOE_STATE, "r");
@@ -277,6 +278,7 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
         }
     }
 
+    recordHistory(prices);
     writeSnapshot(now, meter, snapshotNow);
     if(!meterOk) lastError = meterError;
 }
@@ -475,6 +477,54 @@ void GoECharger::writeSnapshot(uint64_t now, AmsData& meter, bool force) {
         meter.getL1Current(), meter.getL2Current(), meter.getL3Current(),
         chargerCurrent[0], chargerCurrent[1], chargerCurrent[2], chargerPower);
     log.snapshot(info);
+}
+
+void GoECharger::recordHistory(PriceService* prices) {
+    time_t now = time(nullptr);
+    if(now < 1600000000) return;
+    uint8_t flags = 0;
+    if(carState >= 2 && carState <= 5) flags |= GOE_SLOT_CONNECTED;
+    if(chargeAllowed) flags |= GOE_SLOT_ALLOWED;
+    if(config.mode == GOE_MODE_SCHEDULE && scheduledNow) {
+        flags |= GOE_SLOT_PLANNED;
+        if(fuseGate.isBlocked()) flags |= GOE_SLOT_FUSE;
+    }
+    if(pause.ownsPause()) flags |= GOE_SLOT_FUSE;
+    float price = NAN;
+    if(prices != NULL && prices->hasPrice()) price = prices->getCurrentPrice(PRICE_DIRECTION_IMPORT);
+    if(history.update(now, sessionEnergy, flags, price)) saveHistory();
+}
+
+struct GoEHistoryFileHeader {
+    uint8_t magic;
+    uint8_t head;
+    uint32_t currentStart;
+} __attribute__((packed));
+
+void GoECharger::saveHistory() {
+    if(!LittleFS.begin()) return;
+    File file = LittleFS.open(FILE_GOE_HISTORY, "w");
+    if(!file) return;
+    GoEHistoryFileHeader header = { 0x48, history.rawHead(), (uint32_t) history.currentSlotStart() };
+    file.write((uint8_t*) &header, sizeof(header));
+    file.write((uint8_t*) history.raw(), sizeof(GoESlotRecord) * GOE_HISTORY_SLOTS);
+    file.close();
+}
+
+void GoECharger::loadHistory() {
+    if(!LittleFS.begin() || !LittleFS.exists(FILE_GOE_HISTORY)) return;
+    File file = LittleFS.open(FILE_GOE_HISTORY, "r");
+    if(!file) return;
+    GoEHistoryFileHeader header;
+    size_t expected = sizeof(GoESlotRecord) * GOE_HISTORY_SLOTS;
+    if(file.size() == sizeof(header) + expected && file.read((uint8_t*) &header, sizeof(header)) == sizeof(header) && header.magic == 0x48) {
+        if(file.read((uint8_t*) history.raw(), expected) == expected) {
+            history.restore(header.head, header.currentStart);
+        } else {
+            history.clear();
+        }
+    }
+    file.close();
 }
 
 void GoECharger::savePauseState(uint8_t previousForce) {

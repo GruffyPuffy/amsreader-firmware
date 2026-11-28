@@ -45,6 +45,7 @@ export default defineConfig({
       "/configuration.json": localConfig.proxyTarget,
       "/goe.json": localConfig.proxyTarget,
       "/goe-log.csv": localConfig.proxyTarget,
+      "/goe-plan.json": localConfig.proxyTarget,
       "/goe-log-clear": localConfig.proxyTarget,
       "/tariff.json": localConfig.proxyTarget,
       "/realtime.json": localConfig.proxyTarget,

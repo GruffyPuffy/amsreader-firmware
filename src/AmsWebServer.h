@@ -194,6 +194,7 @@ private:
 	#if defined(GOE_CHARGER)
 	void goeJson();
 	void goeLogDownload();
+	void goePlanJson();
 	void goeLogClear();
 	#endif
 	void configFileUpload();
