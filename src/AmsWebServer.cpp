@@ -1136,8 +1136,9 @@ void AmsWebServer::goePlanJson() {
 			pos = 0;
 		}
 	}
-	pos += snprintf_P(buf + pos, BUF_SIZE_COMMON - pos, PSTR("],\"pr\":%u,\"ps\":%lu,\"dl\":%lu,\"p\":["),
-		goeCharger->getSlotMinutes(), (unsigned long) goeCharger->getPlanStart(), (unsigned long) goeCharger->getDeadline());
+	pos += snprintf_P(buf + pos, BUF_SIZE_COMMON - pos, PSTR("],\"pr\":%u,\"ps\":%lu,\"dl\":%lu,\"cur\":%u,\"wpa\":%.0f,\"p\":["),
+		goeCharger->getSlotMinutes(), (unsigned long) goeCharger->getPlanStart(), (unsigned long) goeCharger->getDeadline(),
+		goeCharger->getPlannedCurrent(), goeCharger->getWattsPerAmp());
 	uint16_t slots = goeCharger->getMode() == GOE_MODE_SCHEDULE ? goeCharger->getPlanSlots() : 0;
 	for(uint16_t i = 0; i < slots; i++) {
 		float p = goeCharger->getPlanPrice(i);

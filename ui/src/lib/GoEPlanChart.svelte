@@ -1,6 +1,7 @@
 <script>
     // Last 24 h of charging per 15-minute slot next to the plan ahead.
-    // Columns: shaded = planned, bars = kWh charged, line = price,
+    // Columns: shaded = planned, bars = average kW charged (outlined: expected
+    // for planned slots ahead), line = price,
     // bottom strip: green = charging allowed, red = held off by the fuse budget.
     export let data = null;
     export let translations = {};
@@ -17,7 +18,11 @@
     $: columns = build(data);
     function build(d) {
         if(!d?.h?.length) return [];
+        const wpa = d.wpa > 0 ? d.wpa : 690;
+        const expectedKw = (d.cur || 6) * wpa / 1000;
         const cols = d.h.map((r, i) => ({
+            kw: r[1] / 1000 * 4,
+            amps: r[1] > 0 ? Math.round(r[1] * 4 / wpa) : 0,
             start: d.hs + i * SLOT,
             price: r[0] == null ? null : r[0] / 1000,
             kwh: r[1] / 1000,
@@ -33,16 +38,19 @@
                 if(s < current.start) continue;
                 if(s == current.start) {
                     current.planned = current.planned || p[1] == 1;
+                    if(p[1] == 1) current.expectedKw = expectedKw;
                     continue;
                 }
-                cols.push({ start: s, price: p[0] == null ? null : p[0] / 1000, kwh: 0, flags: 0, past: false, planned: p[1] == 1 });
+                cols.push({ start: s, price: p[0] == null ? null : p[0] / 1000, kwh: 0, kw: 0, flags: 0, past: false, planned: p[1] == 1, expectedKw: p[1] == 1 ? expectedKw : 0 });
             }
         });
         return cols;
     }
 
     $: nowIndex = data?.h ? data.h.length - 1 : 0;
-    $: maxKwh = Math.max(1.2, ...columns.map(c => c.kwh));
+    $: maxKw = Math.max(4.5, ...columns.map(c => Math.max(c.kw, c.expectedKw || 0))) * 1.1;
+    // Label each run of planned slots ahead with the planned current.
+    $: runStarts = columns.map((c, i) => c.expectedKw > 0 && !(columns[i - 1]?.expectedKw > 0));
     $: prices = columns.map(c => c.price).filter(p => p != null);
     $: minPrice = prices.length ? Math.min(0, ...prices) : 0;
     $: maxPrice = prices.length ? Math.max(...prices) * 1.1 : 1;
@@ -50,7 +58,7 @@
     $: plotH = H - PAD_T - PAD_B;
 
     function x(i) { return PAD_L + i * colW; }
-    function yKwh(v) { return PAD_T + plotH - (v / maxKwh) * plotH; }
+    function yKw(v) { return PAD_T + plotH - (v / maxKw) * plotH; }
     function yPrice(v) { return PAD_T + plotH - ((v - minPrice) / (maxPrice - minPrice || 1)) * plotH; }
 
     $: pricePath = columns.map((c, i) => c.price == null ? null : `${x(i)},${yPrice(c.price)} ${x(i + 1)},${yPrice(c.price)}`)
@@ -84,10 +92,18 @@
                 {#if c.planned}
                     <rect x={x(i)} y={PAD_T} width={colW} height={plotH} class={c.past ? "fill-purple-300/40 dark:fill-purple-900/50" : "fill-purple-400/40 dark:fill-purple-700/50"}/>
                 {/if}
-                {#if c.kwh > 0}
-                    <rect x={x(i) + colW * 0.1} y={yKwh(c.kwh)} width={colW * 0.8} height={PAD_T + plotH - yKwh(c.kwh)} class="fill-green-600">
-                        <title>{hhmm(c.start)}: {c.kwh.toFixed(2)} kWh{c.price != null ? ` @ ${c.price.toFixed(2)}` : ""}</title>
+                {#if c.kw > 0}
+                    <rect x={x(i) + colW * 0.1} y={yKw(c.kw)} width={colW * 0.8} height={PAD_T + plotH - yKw(c.kw)} class="fill-green-600">
+                        <title>{hhmm(c.start)}: {c.kwh.toFixed(2)} kWh · ≈{c.kw.toFixed(1)} kW · ≈{c.amps} A{c.price != null ? ` @ ${c.price.toFixed(2)}` : ""}</title>
                     </rect>
+                {/if}
+                {#if c.expectedKw > 0 && c.kw < c.expectedKw}
+                    <rect x={x(i) + colW * 0.1} y={yKw(c.expectedKw)} width={colW * 0.8} height={PAD_T + plotH - yKw(c.expectedKw)} fill="none" stroke-width="1" stroke-dasharray="3 2" class="stroke-green-500">
+                        <title>{hhmm(c.start)}: {t.planned ?? "planned"} {data.cur} A ≈ {c.expectedKw.toFixed(1)} kW{c.price != null ? ` @ ${c.price.toFixed(2)}` : ""}</title>
+                    </rect>
+                {/if}
+                {#if runStarts[i]}
+                    <text x={x(i) + colW / 2} y={yKw(c.expectedKw) - 4} font-size="11" class="fill-green-500">{data.cur} A</text>
                 {/if}
                 {#if c.flags & 2}
                     <rect x={x(i)} y={PAD_T + plotH + 2} width={colW} height="4" class="fill-green-500"/>
@@ -108,14 +124,15 @@
                 <line x1={x(deadlineIndex)} x2={x(deadlineIndex)} y1={PAD_T} y2={PAD_T + plotH} stroke-width="1.5" class="stroke-blue-500"/>
                 <text x={x(deadlineIndex) - 3} y={PAD_T + 10} font-size="11" text-anchor="end" class="fill-blue-500">{t.ready_by ?? "ready by"}</text>
             {/if}
-            <text x="2" y={PAD_T + 8} font-size="11" class="fill-green-600">{maxKwh.toFixed(1)}</text>
-            <text x="2" y={PAD_T + plotH} font-size="11" class="fill-green-600">kWh</text>
+            <text x="2" y={PAD_T + 8} font-size="11" class="fill-green-600">{maxKw.toFixed(1)}</text>
+            <text x="2" y={PAD_T + plotH} font-size="11" class="fill-green-600">kW</text>
             <text x={W - 2} y={PAD_T + 8} font-size="11" text-anchor="end" class="fill-yellow-600">{maxPrice.toFixed(2)}</text>
             <text x={W - 2} y={PAD_T + plotH} font-size="11" text-anchor="end" class="fill-yellow-600">{minPrice.toFixed(2)}</text>
         </svg>
         <div class="flex flex-wrap gap-x-4 text-xs text-gray-500">
             <span><span class="inline-block w-3 h-3 align-middle bg-purple-400/40"></span> {t.legend_planned ?? "planned"}</span>
-            <span><span class="inline-block w-3 h-3 align-middle bg-green-600"></span> {t.legend_kwh ?? "kWh charged"}</span>
+            <span><span class="inline-block w-3 h-3 align-middle bg-green-600"></span> {t.legend_kw ?? "kW charged (15-min avg)"}</span>
+            <span><span class="inline-block w-3 h-3 align-middle border border-dashed border-green-500"></span> {t.legend_expected ?? "expected (planned A)"}</span>
             <span><span class="inline-block w-3 h-1 align-middle bg-yellow-500"></span> {t.legend_price ?? "price/kWh"}</span>
             <span><span class="inline-block w-3 h-1 align-middle bg-green-500"></span> {t.legend_allowed ?? "charging allowed"}</span>
             <span><span class="inline-block w-3 h-1 align-middle bg-red-500"></span> {t.legend_fuse ?? "held off: fuse"}</span>
