@@ -8,6 +8,8 @@
 #include "AmsConfiguration.h"
 #include "GoECharger.h"
 #include "GoEPauseController.h"
+#include "ElprisetJustNuParser.h"
+#include <string>
 
 void setUp(void) {
     EEPROM.reset();
@@ -277,6 +279,52 @@ void test_goe_circuit_fuse_defaults_migrates_and_validates(void) {
     TEST_ASSERT_EQUAL_UINT8(16, goe.circuitFuse);
 }
 
+static std::string elprisetJson(int points, float base) {
+    std::string json = "[";
+    char item[160];
+    for(int i = 0; i < points; i++) {
+        snprintf(item, sizeof(item), "%s{\"SEK_per_kWh\":%.4f,\"EUR_per_kWh\":%.5f,\"EXR\":11.2,\"time_start\":\"x\",\"time_end\":\"y\"}",
+            i == 0 ? "" : ",", base + i * 0.01f, (base + i * 0.01f) / 10.0f);
+        json += item;
+    }
+    return json + "]";
+}
+
+void test_elpriset_quarter_hours_kept_at_15_minutes(void) {
+    std::string json = elprisetJson(96, 1.0f);
+    PricesContainer c((char*) "EPJ");
+    TEST_ASSERT_EQUAL_UINT8(96, parseElprisetJustNu(json.c_str(), "SEK", 15, &c));
+    TEST_ASSERT_EQUAL_UINT8(15, c.getResolutionInMinutes());
+    TEST_ASSERT_FLOAT_WITHIN(0.0002f, 1.00f, c.getPrice(0, PRICE_DIRECTION_IMPORT));
+    TEST_ASSERT_FLOAT_WITHIN(0.0002f, 1.95f, c.getPrice(95, PRICE_DIRECTION_IMPORT));
+    TEST_ASSERT_EQUAL_STRING("SEK", c.getCurrency());
+}
+
+void test_elpriset_averaged_to_hours_and_dst_day(void) {
+    std::string json = elprisetJson(100, 2.0f);   // 25-hour day
+    PricesContainer c((char*) "EPJ");
+    TEST_ASSERT_EQUAL_UINT8(25, parseElprisetJustNu(json.c_str(), "SEK", 60, &c));
+    TEST_ASSERT_EQUAL_UINT8(60, c.getResolutionInMinutes());
+    // Average of 2.00, 2.01, 2.02, 2.03
+    TEST_ASSERT_FLOAT_WITHIN(0.0002f, 2.015f, c.getPrice(0, PRICE_DIRECTION_IMPORT));
+    TEST_ASSERT_FLOAT_WITHIN(0.0002f, 2.975f, c.getPrice(24, PRICE_DIRECTION_IMPORT));
+}
+
+void test_elpriset_eur_negative_and_rejects_bad_input(void) {
+    PricesContainer c((char*) "EPJ");
+    std::string json = elprisetJson(96, -0.5f);
+    TEST_ASSERT_EQUAL_UINT8(96, parseElprisetJustNu(json.c_str(), "EUR", 15, &c));
+    TEST_ASSERT_FLOAT_WITHIN(0.0002f, -0.05f, c.getPrice(0, PRICE_DIRECTION_IMPORT));
+
+    PricesContainer d((char*) "EPJ");
+    TEST_ASSERT_EQUAL_UINT8(0, parseElprisetJustNu(json.c_str(), "NOK", 15, &d));
+    TEST_ASSERT_EQUAL_UINT8(0, parseElprisetJustNu("<html>404</html>", "SEK", 15, &d));
+    std::string partial = elprisetJson(50, 1.0f);
+    TEST_ASSERT_EQUAL_UINT8(0, parseElprisetJustNu(partial.c_str(), "SEK", 15, &d));
+    TEST_ASSERT_EQUAL_STRING("SE3", elprisetAreaName("10Y1001A1001A46L"));
+    TEST_ASSERT_NULL(elprisetAreaName("10YNO-1--------2"));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unchanged_network_config_does_not_mark_network_changed);
@@ -297,5 +345,8 @@ int main(void) {
     RUN_TEST(test_goe_pause_overrides_spread_over_more_than_an_hour_do_not_suspend);
     RUN_TEST(test_goe_balancer_reports_headroom_for_inactive_phases);
     RUN_TEST(test_goe_circuit_fuse_defaults_migrates_and_validates);
+    RUN_TEST(test_elpriset_quarter_hours_kept_at_15_minutes);
+    RUN_TEST(test_elpriset_averaged_to_hours_and_dst_day);
+    RUN_TEST(test_elpriset_eur_negative_and_rejects_bad_input);
     return UNITY_END();
 }

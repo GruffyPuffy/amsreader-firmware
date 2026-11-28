@@ -158,6 +158,7 @@ export function getPriceSourceName(code) {
     if(code == "EOE") return "ENTSO-E";
     if(code == "HKS") return "hvakosterstrommen.no";
     if(code == "EDS") return "Energi Data Service";
+    if(code == "EPJ") return "elprisetjustnu.se";
     if(code == "MIX") return "Mixed sources";
     if(code == "FIX") return "Fixed price";
     return "Unknown (" + code + ")";
@@ -167,6 +168,7 @@ export function getPriceSourceUrl(code) {
     if(code == "EOE") return "https://transparency.entsoe.eu/";
     if(code == "HKS") return "https://www.hvakosterstrommen.no/";
     if(code == "EDS") return "https://www.energidataservice.dk/";
+    if(code == "EPJ") return "https://www.elprisetjustnu.se/";
     if(code == "FIX") return "/priceconfig";
     return "#";
 }

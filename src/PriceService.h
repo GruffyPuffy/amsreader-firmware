@@ -142,6 +142,7 @@ private:
 
     PricesContainer* fetchPrices(time_t);
     bool retrieve(const char* url, Stream* doc);
+    PricesContainer* fetchElpriset(time_t t);
     float getCurrencyMultiplier(const char* from, const char* to, time_t t);
     bool timeIsInPeriod(tmElements_t tm, PriceConfig pc);
     float getFixedPrice(uint8_t direction, uint8_t point);

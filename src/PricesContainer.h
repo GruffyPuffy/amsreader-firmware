@@ -17,6 +17,9 @@
 class PricesContainer {
 public:
     PricesContainer(char* source);
+    ~PricesContainer();
+    PricesContainer(const PricesContainer&) = delete;
+    PricesContainer& operator=(const PricesContainer&) = delete;
 
     void setup(uint8_t resolutionInMinutes, uint8_t numberOfPoints, bool differentExportPrices);
 
@@ -41,6 +44,6 @@ private:
     uint8_t resolutionInMinutes;
     bool differentExportPrices;
     uint8_t numberOfPoints;
-    int32_t *points;
+    int32_t *points = nullptr;
 };
 #endif

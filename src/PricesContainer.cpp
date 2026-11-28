@@ -10,7 +10,12 @@ PricesContainer::PricesContainer(char* source) {
     strncpy(this->source, source, 4);
 }
 
+PricesContainer::~PricesContainer() {
+    delete[] points;
+}
+
 void PricesContainer::setup(uint8_t resolutionInMinutes, uint8_t numberOfPoints, bool differentExportPrices) {
+    delete[] points;
     this->resolutionInMinutes = resolutionInMinutes;
     this->differentExportPrices = differentExportPrices;
     this->numberOfPoints = numberOfPoints;

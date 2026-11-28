@@ -16,6 +16,10 @@
 #include "LocalDay.h"
 
 #include "GcmParser.h"
+#include "ElprisetJustNuParser.h"
+#if defined(ESP32)
+#include <WiFiClientSecure.h>
+#endif
 
 #if defined(ESP32)
 #include <esp_task_wdt.h>
@@ -386,11 +390,11 @@ bool PriceService::loop() {
         return false;
     }
 
-    #ifndef AMS2MQTT_PRICE_KEY
-    if(strlen(getToken()) == 0) {
+    // Without a token or the amsleser hub key (OSS builds), only areas with
+    // an open price source can be fetched.
+    if(strlen(getToken()) == 0 && !hub && elprisetAreaName(config->area) == NULL) {
         return false;
     }
-    #endif
     if(strlen(config->area) == 0){
         return false;
     }
@@ -584,6 +588,8 @@ PricesContainer* PriceService::fetchPrices(time_t t) {
             delete ret;
             return NULL;
         }
+    } else if(!hub && elprisetAreaName(config->area) != NULL) {
+        return fetchElpriset(t);
     } else if(hub) {
         #if defined(AMS_REMOTE_DEBUG)
         if (debugger->isActive(RemoteDebug::DEBUG))
@@ -715,6 +721,60 @@ PricesContainer* PriceService::fetchPrices(time_t t) {
         }
     }
     return NULL;
+}
+
+PricesContainer* PriceService::fetchElpriset(time_t t) {
+    #if defined(ESP32)
+    tmElements_t tm;
+    breakTime(entsoeTz->toLocal(t), tm);
+
+    char url[96];
+    snprintf_P(url, sizeof(url), PSTR("https://www.elprisetjustnu.se/api/v1/prices/%04d/%02d-%02d_%s.json"),
+        tm.Year + 1970, tm.Month, tm.Day, elprisetAreaName(config->area));
+    #if defined(AMS_REMOTE_DEBUG)
+    if (debugger->isActive(RemoteDebug::INFO))
+    #endif
+    debugger->printf_P(PSTR("(PriceService) Fetching prices from %s\n"), url);
+
+    // Public price data only; the certificate is not pinned.
+    WiFiClientSecure client;
+    client.setInsecure();
+    HTTPClient https;
+    https.setReuse(false);
+    https.setTimeout(15000);
+    if(!https.begin(client, url)) {
+        lastError = -1;
+        nextFetchDelayMinutes = 5;
+        return NULL;
+    }
+    esp_task_wdt_reset();
+    int status = https.GET();
+    esp_task_wdt_reset();
+    if(status != HTTP_CODE_OK) {
+        lastError = status;
+        // 404 until the next day is published (around 13:00)
+        nextFetchDelayMinutes = status == 404 ? 15 : 5;
+        https.end();
+        return NULL;
+    }
+    String payload = https.getString();
+    https.end();
+    esp_task_wdt_reset();
+
+    PricesContainer* ret = new PricesContainer((char*) "EPJ");
+    uint8_t points = parseElprisetJustNu(payload.c_str(), config->currency, config->resolutionInMinutes, ret);
+    if(points == 0) {
+        delete ret;
+        lastError = 901; // unusable response or unsupported currency
+        nextFetchDelayMinutes = 60;
+        return NULL;
+    }
+    lastError = 0;
+    nextFetchDelayMinutes = 1;
+    return ret;
+    #else
+    return NULL;
+    #endif
 }
 
 int16_t PriceService::getLastError() {
