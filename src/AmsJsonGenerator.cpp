@@ -235,7 +235,7 @@ size_t AmsJsonGenerator::generateGoEChargerJson(GoECharger* charger, char* buf, 
         charger->getBindingConstraint(),
         charger->getLastError());
     if(charger->getMode() == GOE_MODE_SCHEDULE && pos > 0 && (size_t) pos < size) {
-        pos += snprintf_P(buf + pos, size - pos, PSTR("\"sch\":{\"now\":%s,\"blk\":%s,\"ov\":%s,\"done\":%s,\"dl\":%lu,\"need\":%.0f,\"cnt\":%u,\"res\":%u,\"st\":%lu,\"runs\":["),
+        pos += snprintf_P(buf + pos, size - pos, PSTR("\"sch\":{\"now\":%s,\"blk\":%s,\"ov\":%s,\"done\":%s,\"dl\":%lu,\"need\":%.0f,\"cnt\":%u,\"cur\":%u,\"od\":%s,\"wpa\":%.0f,\"res\":%u,\"st\":%lu,\"runs\":["),
             charger->isScheduledNow() ? "true" : "false",
             charger->isFuseBlocked() ? "true" : "false",
             charger->isManualOverride() ? "true" : "false",
@@ -243,6 +243,9 @@ size_t AmsJsonGenerator::generateGoEChargerJson(GoECharger* charger, char* buf, 
             (unsigned long) charger->getDeadline(),
             charger->getRemainingWh(),
             charger->getPlannedCount(),
+            charger->getPlannedCurrent(),
+            charger->isOverdue() ? "true" : "false",
+            charger->getWattsPerAmp(),
             charger->getSlotMinutes(),
             (unsigned long) charger->getPlanStart());
         uint8_t runs = 0;

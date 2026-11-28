@@ -88,6 +88,7 @@
         : sch.ov ? (t.sch_manual ?? "Manual (app)")
         : sch.done ? (t.done ?? "Done (car stopped)")
         : sch.now && sch.blk ? (t.sch_fuse ?? "Paused – fuse")
+        : sch.od ? (t.sch_overdue ?? "Charging (overdue)")
         : sch.now ? (t.sch_charging ?? "Charging (planned)")
         : (t.sch_waiting ?? "Waiting for cheap slot");
 
@@ -119,7 +120,8 @@
             case 21: return `Schedule started charging (${(a / 100).toFixed(2)}/kWh, budget ${b} A)`;
             case 22: return `Schedule stopped charging: ${offReasons[a] ?? a} (budget ${b} A)`;
             case 23: return `Start/stop changed in the app (${force(a)}); plan paused until unplugged`;
-            case 24: return `New plan: ${a} slots for ${(b / 10).toFixed(1)} kWh`;
+            case 24: return `New plan: ${a & 255} slots at ${a >> 8} A for ${(b / 10).toFixed(1)} kWh`;
+            case 25: return `Ready-by passed with ${(a / 10).toFixed(1)} kWh left: charging now until done`;
         }
         return `Event ${code}`;
     }
@@ -202,7 +204,11 @@
                     <span>{t.ready_by ?? "Ready by"} <strong>{day(sch.dl)} {hhmm(sch.dl)}</strong></span>
                 </div>
                 {#if charger.car >= 2 && charger.car <= 5 && !sch.done && !sch.ov}
-                    <div class="text-gray-500">~{(sch.need / 1000).toFixed(1)} kWh {t.to_go ?? "to go"} · {sch.cnt} × {sch.res} min</div>
+                    <div class="text-gray-500">
+                        ~{(sch.need / 1000).toFixed(1)} kWh {t.to_go ?? "to go"} · {sch.cnt} × {sch.res} min {t.at ?? "at"} {sch.cur} A
+                        {#if sch.wpa > 0}(≈{(sch.wpa * sch.cur / 1000).toFixed(1)} kW){/if}
+                    </div>
+                    {#if sch.od}<div class="text-yellow-600">{t.overdue ?? "Ready-by passed: charging until done"}</div>{/if}
                     <div class="flex flex-wrap gap-1 mt-1">
                         {#each planRuns as r}
                             <span class={r.now ? "bd-on" : "bd-off"}>{hhmm(r.start)}–{hhmm(r.end)}</span>

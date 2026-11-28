@@ -37,6 +37,16 @@ static inline uint16_t goeSlotsNeeded(float energyWh, float powerW, uint8_t slot
     return (uint16_t) ceilf(energyWh * (100 + bufferPct) / 100.0f / slotWh);
 }
 
+// Lowest current (A per phase) at which `energyWh` fits in `slots` slots,
+// preferring slow charging. Returns maxCurrent when even that does not fit.
+static inline uint8_t goeChooseCurrent(float energyWh, float wattsPerAmp, uint8_t slotMinutes, uint16_t slots, uint8_t minCurrent, uint8_t maxCurrent, uint8_t bufferPct) {
+    if(maxCurrent < minCurrent) maxCurrent = minCurrent;
+    for(uint8_t a = minCurrent; a <= maxCurrent; a++) {
+        if(goeSlotsNeeded(energyWh, wattsPerAmp * a, slotMinutes, bufferPct) <= slots) return a;
+    }
+    return maxCurrent;
+}
+
 // Chooses the `needed` cheapest slots among `slots` (index 0 = now). Unknown
 // prices (NAN) count as the average known price, so known cheap slots are
 // preferred and the plan improves once tomorrow's prices are published. With

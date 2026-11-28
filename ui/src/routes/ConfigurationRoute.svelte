@@ -896,7 +896,7 @@
                             {:else if configuration.ge.mo == 0}
                                 Lowers and raises the charger's temporary current limit to keep each phase under the main fuse. Start/stop is left entirely to the app/Tibber. If even 6 A is too much, the charger is held at 6 A (the lowest a car can be told to charge), so the fuse may be briefly overloaded.
                             {:else if configuration.ge.mo == 3}
-                                amsleser owns start/stop: it charges in the cheapest price slots before the ready-by time, pauses while the fuse budget is below 6 A (resuming after 2 minutes with at least 8 A, at least 5 minutes later) and re-plans around those pauses. Stops when the car stops by itself. Turn off smart charging in other apps (Tibber). Starting/stopping from the go-e app overrides the plan until the car is unplugged.
+                                amsleser owns start/stop: it charges slowly in the cheapest price slots before the ready-by time, pauses while the fuse budget is below 6 A (resuming after 2 minutes with at least 8 A, at least 5 minutes later) and re-plans around those pauses. Stops when the car stops by itself. Turn off smart charging in other apps (Tibber). Starting/stopping from the go-e app overrides the plan until the car is unplugged.
                             {:else}
                                 As "Limit current", but if even 6 A is too much the charger is paused. It is resumed automatically after at least 5 minutes, once at least 8 A has been available for 2 minutes. If the app/Tibber restarts charging during our pause we step back; after 3 such overrides in an hour, pausing is suspended for an hour.
                             {/if}
@@ -919,7 +919,7 @@
                         </div>
                         <input type="hidden" name="gerw" value={configuration.ge.rw}/>
                         <input type="hidden" name="gere" value={configuration.ge.re}/>
-                        <p class="text-xs text-gray-500">The plan books enough cheap slots for the typical need (+25% for pauses) at max current, then keeps topping up in cheap slots until the car stops by itself. A lower max current spreads charging over more slots.</p>
+                        <p class="text-xs text-gray-500">Slow charging is preferred: the plan uses the lowest current (from 6 A) at which the typical need (+25% for pauses) fits before the ready-by time, and books the cheapest slots for it. Max current is only used when time is short. Past the need it keeps topping up in cheap slots until the car stops by itself; if the ready-by time passes first, it charges right away until done.</p>
                     {/if}
                     <div class="my-1 grid grid-cols-2 gap-2">
                         <label>

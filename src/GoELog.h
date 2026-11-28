@@ -33,7 +33,8 @@
 #define GOE_EV_SCHED_ON      21  // schedule started charging: a=price in 1/100, b=safe current
 #define GOE_EV_SCHED_OFF     22  // schedule stopped charging: a=GOE_OFF_* reason, b=safe current
 #define GOE_EV_MANUAL        23  // start/stop changed by someone else in schedule mode: a=frc
-#define GOE_EV_PLAN          24  // new plan: a=slots, b=energy to deliver in 1/10 kWh
+#define GOE_EV_PLAN          24  // new plan: a=current*256+slots, b=energy to deliver in 1/10 kWh
+#define GOE_EV_OVERDUE       25  // ready-by passed before done, charging now: a=energy left in 1/10 kWh
 
 #define GOE_OFF_NOT_PLANNED 1
 #define GOE_OFF_FUSE        2

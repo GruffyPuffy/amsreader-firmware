@@ -418,6 +418,17 @@ void test_goe_history_handles_new_session_and_gaps(void) {
     TEST_ASSERT_EQUAL_UINT16(100, h.inProgress().wh);
 }
 
+void test_goe_choose_current_prefers_slow_charging(void) {
+    // 15 kWh + 25%, 3 x 230 V: 6 A (4.1 kW) needs 19 slots -> fits in 32
+    TEST_ASSERT_EQUAL_UINT8(6, goeChooseCurrent(15000, 690, 15, 32, 6, 12, 25));
+    // Only 16 slots (4 h): 6 A needs 19, 7 A needs 16 -> 7 A
+    TEST_ASSERT_EQUAL_UINT8(7, goeChooseCurrent(15000, 690, 15, 16, 6, 12, 25));
+    // 2 h is not enough even at 12 A -> max
+    TEST_ASSERT_EQUAL_UINT8(12, goeChooseCurrent(15000, 690, 15, 8, 6, 12, 25));
+    // 1-phase car: 230 W/A, 8 kWh in 10 h fits at 6 A (1.4 kW -> 29 of 40 slots)
+    TEST_ASSERT_EQUAL_UINT8(6, goeChooseCurrent(8000, 230, 15, 40, 6, 12, 25));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unchanged_network_config_does_not_mark_network_changed);
@@ -448,5 +459,6 @@ int main(void) {
     RUN_TEST(test_goe_fuse_gate_waits_for_lasting_headroom);
     RUN_TEST(test_goe_history_accumulates_energy_per_slot);
     RUN_TEST(test_goe_history_handles_new_session_and_gaps);
+    RUN_TEST(test_goe_choose_current_prefers_slow_charging);
     return UNITY_END();
 }

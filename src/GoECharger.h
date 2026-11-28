@@ -89,6 +89,9 @@ public:
     uint16_t getPlannedCount() const { return plannedCount; }
     bool isPlanned(uint16_t slot) const { return slot < planSlots && plan[slot]; }
     float getRemainingWh() const { return remainingWh; }
+    uint8_t getPlannedCurrent() const { return plannedCurrent; }
+    bool isOverdue() const { return overdue; }
+    float getWattsPerAmp() const { return wattsPerAmp; }
     float getPlanPrice(uint16_t slot) const { return slot < planSlots ? planPrices[slot] : NAN; }
     const GoEHistory& getHistory() const { return history; }
 
@@ -227,7 +230,11 @@ private:
     int16_t plannedLastKnown = -2; // last known price point when planned; re-plan when prices arrive
     bool scheduledNow = false;
     bool manualOverride = false;
-    bool sessionDone = false; // latched until unplugged; car-done detection needs charging allowed
+    bool sessionDone = false;
+    float wattsPerAmp = 0;     // learned from charging, 0 = unknown
+    uint8_t plannedCurrent = 6;
+    time_t sessionDeadline = 0;
+    bool overdue = false; // latched until unplugged; car-done detection needs charging allowed
     int8_t scheduleForce = -1; // frc we last wrote in schedule mode, -1 = none
     bool pendingNeutral = false;
     uint8_t offReason = 0;

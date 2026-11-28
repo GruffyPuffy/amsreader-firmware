@@ -137,6 +137,13 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
     trackChanges(newForceState);
     for(uint8_t i = 0; i < 3; i++) chargerCurrent[i] = latestChargerCurrent[i];
     detectCarDone(now);
+    if(carState == 2 && chargerPower > 1000) {
+        float maxI = fmaxf(chargerCurrent[0], fmaxf(chargerCurrent[1], chargerCurrent[2]));
+        if(maxI >= 4) {
+            float sample = chargerPower / maxI;
+            wattsPerAmp = wattsPerAmp <= 0 ? sample : wattsPerAmp * 0.9f + sample * 0.1f;
+        }
+    }
     // The app/Tibber may raise the charger's own setting above our maximum.
     // In Limit/Pause mode our tcl still caps it; in Monitor mode it does not.
     bool over = requestedCurrent > config.maxCurrent || allowedCurrent > config.maxCurrent;
@@ -305,6 +312,8 @@ void GoECharger::runSchedule(uint64_t now, uint8_t safe, PriceService* prices, T
     if(!connected) {
         manualOverride = false;
         sessionDone = false;
+        sessionDeadline = 0;
+        overdue = false;
     } else if(carDone) {
         sessionDone = true;
     }
@@ -326,6 +335,16 @@ void GoECharger::runSchedule(uint64_t now, uint8_t safe, PriceService* prices, T
         scheduledNow = false;
     } else {
         updatePlan(prices, tz);
+        time_t nowUtc = time(nullptr);
+        if(!overdue && sessionDeadline != 0 && nowUtc >= sessionDeadline) {
+            // Missed the ready-by time: finish as soon as the fuse allows.
+            overdue = true;
+            log.add(GOE_EV_OVERDUE, (int16_t) roundf(remainingWh / 100.0f));
+        }
+        if(overdue) {
+            scheduledNow = true;
+            plannedCurrent = config.maxCurrent;
+        }
         if(!scheduledNow) reason = GOE_OFF_NOT_PLANNED;
         else if(blocked) reason = GOE_OFF_FUSE;
     }
@@ -343,7 +362,7 @@ void GoECharger::runSchedule(uint64_t now, uint8_t safe, PriceService* prices, T
         }
     }
     offReason = reason;
-    if(desired == GOE_FORCE_ON) regulate(now, safe);
+    if(desired == GOE_FORCE_ON) regulate(now, safe < plannedCurrent ? safe : plannedCurrent);
 }
 
 void GoECharger::updatePlan(PriceService* prices, Timezone* tz) {
@@ -394,19 +413,22 @@ void GoECharger::updatePlan(PriceService* prices, Timezone* tz) {
         planPrices[i] = p;
     }
 
-    uint8_t phases = phaseSwitchMode == 1 ? 1 : 3;
-    float powerW = phases * 230.0f * config.maxCurrent;
-    uint16_t needed = goeSlotsNeeded(remainingWh, powerW, slotMinutes, 25);
+    // Prefer slow charging: the lowest current at which the need fits in
+    // the time left. Watts per amp is learned while charging (phases, voltage).
+    float wpa = wattsPerAmp > 0 ? wattsPerAmp : (phaseSwitchMode == 1 ? 1 : 3) * 230.0f;
+    plannedCurrent = goeChooseCurrent(remainingWh, wpa, slotMinutes, slots, GoEFuseGate::MIN_CURRENT, config.maxCurrent, 25);
+    uint16_t needed = goeSlotsNeeded(remainingWh, wpa * plannedCurrent, slotMinutes, 25);
     uint16_t previousCount = plannedCount;
     plannedCount = goePlanCheapest(planPrices, slots, needed, plan);
     planSlots = slots;
     bool firstPlan = plannedForWh < 0;
     planStart = start;
+    if(firstPlan) sessionDeadline = deadline;
     plannedForWh = remainingWh;
     scheduledNow = plan[0];
 
     if(firstPlan || previousCount != plannedCount) {
-        log.add(GOE_EV_PLAN, plannedCount, (int16_t) roundf(remainingWh / 100.0f));
+        log.add(GOE_EV_PLAN, plannedCurrent * 256 + plannedCount, (int16_t) roundf(remainingWh / 100.0f));
     }
 }
 
