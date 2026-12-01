@@ -172,7 +172,15 @@ public:
 
         if(sessionWh >= 0) {
             if(lastSessionWh >= 0) {
-                float delta = sessionWh >= lastSessionWh ? sessionWh - lastSessionWh : sessionWh;
+                // The counter can dip slightly when charging resumes; only a
+                // large drop means a new session counting up from zero.
+                float delta;
+                if(sessionWh >= lastSessionWh) delta = sessionWh - lastSessionWh;
+                else if(sessionWh < lastSessionWh * 0.5f && lastSessionWh - sessionWh > 500) delta = sessionWh;
+                else {
+                    delta = 0;
+                    sessionWh = lastSessionWh;
+                }
                 whFraction += delta;
                 uint32_t whole = (uint32_t) whFraction;
                 whFraction -= whole;

@@ -429,6 +429,15 @@ void test_goe_choose_current_prefers_slow_charging(void) {
     TEST_ASSERT_EQUAL_UINT8(6, goeChooseCurrent(8000, 230, 15, 40, 6, 12, 25));
 }
 
+void test_goe_history_ignores_counter_dip_on_resume(void) {
+    GoEHistory h;
+    time_t t0 = FRI + 2 * 3600;
+    h.update(t0, 3000, 0, NAN);
+    h.update(t0 + 60, 2995, 0, NAN);   // dip when charging resumes
+    h.update(t0 + 120, 3100, 0, NAN);
+    TEST_ASSERT_EQUAL_UINT16(100, h.inProgress().wh);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unchanged_network_config_does_not_mark_network_changed);
@@ -460,5 +469,6 @@ int main(void) {
     RUN_TEST(test_goe_history_accumulates_energy_per_slot);
     RUN_TEST(test_goe_history_handles_new_session_and_gaps);
     RUN_TEST(test_goe_choose_current_prefers_slow_charging);
+    RUN_TEST(test_goe_history_ignores_counter_dip_on_resume);
     return UNITY_END();
 }
