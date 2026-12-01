@@ -24,5 +24,6 @@
 #define FILE_GOE_LOG_OLD "/goe.1.log"
 #define FILE_GOE_STATE "/goe.state"
 #define FILE_GOE_HISTORY "/goe.hist"
+#define FILE_GOE_DAILY "/goe.days"
 
 #endif

@@ -1152,17 +1152,26 @@ void AmsWebServer::goePlanJson() {
 			pos = 0;
 		}
 	}
+	pos += snprintf_P(buf + pos, BUF_SIZE_COMMON - pos, PSTR("],\"d\":["));
+	const GoEDaily& daily = goeCharger->getDaily();
+	for(uint8_t d = 1; d <= 31; d++) {
+		pos += snprintf_P(buf + pos, BUF_SIZE_COMMON - pos, PSTR("%s%lu"), d == 1 ? "" : ",", (unsigned long) daily.get(d));
+	}
 	pos += snprintf_P(buf + pos, BUF_SIZE_COMMON - pos, PSTR("]}"));
 	server.sendContent(buf, pos);
 	server.sendContent("");
 }
 
-// Corrects the energy of one completed 15-minute slot: s=<slot start epoch>&wh=<Wh>
+// Corrects stored car energy: s=<slot start epoch>&wh=<Wh> for a 15-minute
+// slot, or d=<day of month>&wh=<Wh> for a day.
 void AmsWebServer::goeHistoryCorrect() {
 	if(!checkSecurity(1))
 		return;
-	bool ok = goeCharger != NULL && server.hasArg(F("s")) && server.hasArg(F("wh"))
-		&& goeCharger->correctHistory((time_t) server.arg(F("s")).toInt(), (uint16_t) server.arg(F("wh")).toInt());
+	bool ok = false;
+	if(goeCharger != NULL && server.hasArg(F("wh"))) {
+		if(server.hasArg(F("s"))) ok = goeCharger->correctHistory((time_t) server.arg(F("s")).toInt(), (uint16_t) server.arg(F("wh")).toInt());
+		else if(server.hasArg(F("d"))) ok = goeCharger->setDailyWh(server.arg(F("d")).toInt(), server.arg(F("wh")).toInt());
+	}
 	server.send(ok ? 200 : 400, MIME_JSON, ok ? F("{\"success\":true}") : F("{\"success\":false}"));
 }
 

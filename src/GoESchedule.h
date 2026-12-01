@@ -160,6 +160,7 @@ public:
     bool update(time_t now, float sessionWh, uint8_t flags, float price, bool newSession = false) {
         time_t slotStart = now - (now % GOE_HISTORY_SLOT_SECONDS);
         bool rolled = false;
+        uint32_t added = 0;
         if(currentStart == 0) {
             currentStart = slotStart;
         } else if(slotStart > currentStart) {
@@ -187,10 +188,12 @@ public:
                 whFraction -= whole;
                 uint32_t sum = current.wh + whole;
                 current.wh = sum > 65535 ? 65535 : sum;
+                added += whole;
             }
             if(lastSessionWh < 0 || sessionWh > lastSessionWh) lastSessionWh = sessionWh;
         }
         current.flags |= flags;
+        lastAdded = added;
         if(!isnan(price)) {
             float milli = price * 1000.0f;
             current.price = milli > 32767 ? 32767 : milli < -32767 ? -32767 : (int16_t) lroundf(milli);
@@ -202,6 +205,7 @@ public:
     // the current slot begins.
     const GoESlotRecord& completed(uint8_t i) const { return records[(head + i) % GOE_HISTORY_SLOTS]; }
     const GoESlotRecord& inProgress() const { return current; }
+    uint32_t lastAddedWh() const { return lastAdded; }
     time_t currentSlotStart() const { return currentStart; }
     time_t firstSlotStart() const { return currentStart == 0 ? 0 : currentStart - (time_t) GOE_HISTORY_SLOTS * GOE_HISTORY_SLOT_SECONDS; }
 
@@ -238,4 +242,36 @@ private:
     float lastSessionWh;
     float whFraction;
     bool sessionFresh = false;
+    uint32_t lastAdded = 0;
+};
+
+// Car energy per day of the month (index 1-31), matching the month plot.
+// A day's value is reset the first time that day is seen again.
+class GoEDaily {
+public:
+    GoEDaily() { clear(); }
+    void clear() {
+        for(uint8_t i = 0; i < 32; i++) wh[i] = 0;
+        currentDay = 0;
+    }
+    // Returns true when the day changed (worth persisting).
+    bool add(uint8_t dayOfMonth, uint32_t energyWh) {
+        if(dayOfMonth < 1 || dayOfMonth > 31) return false;
+        bool changed = dayOfMonth != currentDay;
+        if(changed) {
+            wh[dayOfMonth] = 0;
+            currentDay = dayOfMonth;
+        }
+        uint32_t sum = wh[dayOfMonth] + energyWh;
+        wh[dayOfMonth] = sum > 0xFFFFFFFFu ? 0xFFFFFFFFu : sum;
+        return changed;
+    }
+    void set(uint8_t dayOfMonth, uint32_t energyWh) { if(dayOfMonth >= 1 && dayOfMonth <= 31) wh[dayOfMonth] = energyWh; }
+    uint32_t get(uint8_t dayOfMonth) const { return dayOfMonth <= 31 ? wh[dayOfMonth] : 0; }
+    uint8_t day() const { return currentDay; }
+    uint32_t* raw() { return wh; }
+    void restore(uint8_t day) { currentDay = day; }
+private:
+    uint32_t wh[32];
+    uint8_t currentDay;
 };

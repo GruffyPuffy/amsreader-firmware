@@ -95,6 +95,8 @@ public:
     float getPlanPrice(uint16_t slot) const { return slot < planSlots ? planPrices[slot] : NAN; }
     const GoEHistory& getHistory() const { return history; }
     bool correctHistory(time_t slotStart, uint16_t wh);
+    bool setDailyWh(uint8_t dayOfMonth, uint32_t wh);
+    const GoEDaily& getDaily() const { return daily; }
 
     // Pure calculation kept public so its safety behaviour can be unit tested.
     static GoELoadCalculation calculateLimit(
@@ -157,7 +159,9 @@ private:
     void detectCarDone(uint64_t now);
     void noteOwnForce(uint8_t value);
     void writeSnapshot(uint64_t now, AmsData& meter, bool force);
-    void recordHistory(PriceService* prices);
+    void recordHistory(PriceService* prices, Timezone* tz);
+    void saveDaily();
+    void loadDaily();
     void saveHistory();
     void loadHistory();
     void savePauseState(uint8_t previousForce);
@@ -219,6 +223,7 @@ private:
 
     GoEFuseGate fuseGate;
     GoEHistory history;
+    GoEDaily daily;
     bool historyConnected = true; // assume connected at boot so a reboot is not a new session
     bool plan[GOE_SCHEDULE_MAX_SLOTS] = {};
     float planPrices[GOE_SCHEDULE_MAX_SLOTS] = {};

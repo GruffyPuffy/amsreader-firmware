@@ -7,6 +7,12 @@
     export let json;
     export let sysinfo;
 
+    // Optional go-e data (goe-plan.json) to show the car's share of the import.
+    export let car = null;
+    function split(total, ev) {
+        return ev > 0.005 ? ' (' + (translations.dashboard?.house ?? 'house') + ' ' + Math.max(0, total - ev).toFixed(2) + ', ' + (translations.dashboard?.ev ?? 'car') + ' ' + ev.toFixed(2) + ')' : '';
+    }
+
     let translations = {};
     translationsStore.subscribe(update => {
         translations = update;
@@ -42,10 +48,13 @@
             xTicks.push({
                 label: zeropad(i)
             });
+            let ev = Math.min((car?.d?.[i - 1] ?? 0) / 1000, imp);
             points.push({
                 label: imp.toFixed(imp < 10 ? 1 : 0), 
-                title: imp.toFixed(2) + ' kWh',
+                title: imp.toFixed(2) + ' kWh' + split(imp, ev),
                 value: imp, 
+                valueSub: ev,
+                colorSub: dark ? '#15803d' : '#16a34a',
                 label2: exp.toFixed(exp < 10 ? 1 : 0), 
                 title2: exp.toFixed(2) + ' kWh',
                 value2: exp,
@@ -64,10 +73,13 @@
             xTicks.push({
                 label: zeropad(i)
             });
+            let ev = Math.min((car?.d?.[i - 1] ?? 0) / 1000, imp);
             points.push({
                 label: imp.toFixed(imp < 10 ? 1 : 0), 
-                title: imp.toFixed(2) + ' kWh', 
+                title: imp.toFixed(2) + ' kWh' + split(imp, ev),
                 value: imp, 
+                valueSub: ev,
+                colorSub: dark ? '#15803d' : '#16a34a',
                 label2: exp.toFixed(exp < 10 ? 1 : 0), 
                 title2: exp.toFixed(2) + ' kWh', 
                 value2: exp,

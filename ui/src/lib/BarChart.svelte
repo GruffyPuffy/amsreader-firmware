@@ -136,6 +136,16 @@
                                 height="{yScale(config.y.min) - yScale(Math.min(config.y.min, 0) + point.value)}"
                                 fill="{point.color}"
                             />
+                            {#if point.valueSub > 0}
+                                <!-- Optional lower segment, e.g. the car's share of the import -->
+                                <rect
+                                    x="{xScale(i) + 2}"
+                                    y="{yScale(Math.min(point.valueSub, point.value))}"
+                                    width="{barWidth * 0.95}"
+                                    height="{yScale(config.y.min) - yScale(Math.min(config.y.min, 0) + Math.min(point.valueSub, point.value))}"
+                                    fill="{point.colorSub}"
+                                />
+                            {/if}
 
                             {#if barWidth > 15}
                                 <text

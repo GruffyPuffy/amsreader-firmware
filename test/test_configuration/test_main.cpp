@@ -456,6 +456,18 @@ void test_goe_history_slot_can_be_corrected(void) {
     TEST_ASSERT_FALSE(h.setCompletedWh(t0 + 60, 1));    // not a slot start
 }
 
+void test_goe_daily_resets_day_on_reuse(void) {
+    GoEDaily d;
+    TEST_ASSERT_TRUE(d.add(30, 1000));
+    TEST_ASSERT_FALSE(d.add(30, 500));
+    TEST_ASSERT_TRUE(d.add(1, 200));
+    TEST_ASSERT_EQUAL_UINT32(1500, d.get(30));
+    d.set(31, 7000);
+    TEST_ASSERT_TRUE(d.add(31, 100));       // a month later: old value replaced
+    TEST_ASSERT_EQUAL_UINT32(100, d.get(31));
+    TEST_ASSERT_FALSE(d.add(0, 5));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_unchanged_network_config_does_not_mark_network_changed);
@@ -489,5 +501,6 @@ int main(void) {
     RUN_TEST(test_goe_choose_current_prefers_slow_charging);
     RUN_TEST(test_goe_history_ignores_counter_dip_on_resume);
     RUN_TEST(test_goe_history_slot_can_be_corrected);
+    RUN_TEST(test_goe_daily_resets_day_on_reuse);
     return UNITY_END();
 }

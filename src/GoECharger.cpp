@@ -26,6 +26,7 @@
 
 GoECharger::GoECharger(Print* debugger) : debugger(debugger) {
     loadHistory();
+    loadDaily();
     // A pause we owned before a reboot must still be handed back later.
     if(LittleFS.begin() && LittleFS.exists(FILE_GOE_STATE)) {
         File file = LittleFS.open(FILE_GOE_STATE, "r");
@@ -285,7 +286,7 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
         }
     }
 
-    recordHistory(prices);
+    recordHistory(prices, tz);
     writeSnapshot(now, meter, snapshotNow);
     if(!meterOk) lastError = meterError;
 }
@@ -508,7 +509,7 @@ void GoECharger::writeSnapshot(uint64_t now, AmsData& meter, bool force) {
     log.snapshot(info);
 }
 
-void GoECharger::recordHistory(PriceService* prices) {
+void GoECharger::recordHistory(PriceService* prices, Timezone* tz) {
     time_t now = time(nullptr);
     if(now < 1600000000) return;
     uint8_t flags = 0;
@@ -524,7 +525,16 @@ void GoECharger::recordHistory(PriceService* prices) {
     bool connected = (flags & GOE_SLOT_CONNECTED) != 0;
     bool plugged = connected && !historyConnected;
     historyConnected = connected;
-    if(history.update(now, sessionEnergy, flags, price, plugged)) saveHistory();
+    bool rolled = history.update(now, sessionEnergy, flags, price, plugged);
+    if(tz != NULL) {
+        tmElements_t tm;
+        breakTime(tz->toLocal(now), tm);
+        daily.add(tm.Day, history.lastAddedWh());
+    }
+    if(rolled) {
+        saveHistory();
+        saveDaily();
+    }
 }
 
 struct GoEHistoryFileHeader {
@@ -537,6 +547,37 @@ bool GoECharger::correctHistory(time_t slotStart, uint16_t wh) {
     if(!history.setCompletedWh(slotStart, wh)) return false;
     saveHistory();
     return true;
+}
+
+bool GoECharger::setDailyWh(uint8_t dayOfMonth, uint32_t wh) {
+    if(dayOfMonth < 1 || dayOfMonth > 31) return false;
+    daily.set(dayOfMonth, wh);
+    saveDaily();
+    return true;
+}
+
+void GoECharger::saveDaily() {
+    if(!LittleFS.begin()) return;
+    File file = LittleFS.open(FILE_GOE_DAILY, "w");
+    if(!file) return;
+    uint8_t header[2] = { 0x44, daily.day() };
+    file.write(header, 2);
+    file.write((uint8_t*) daily.raw(), sizeof(uint32_t) * 32);
+    file.close();
+}
+
+void GoECharger::loadDaily() {
+    if(!LittleFS.begin() || !LittleFS.exists(FILE_GOE_DAILY)) return;
+    File file = LittleFS.open(FILE_GOE_DAILY, "r");
+    if(!file) return;
+    uint8_t header[2];
+    if(file.size() == 2 + sizeof(uint32_t) * 32 && file.read(header, 2) == 2 && header[0] == 0x44
+        && file.read((uint8_t*) daily.raw(), sizeof(uint32_t) * 32) == sizeof(uint32_t) * 32) {
+        daily.restore(header[1]);
+    } else {
+        daily.clear();
+    }
+    file.close();
 }
 
 void GoECharger::saveHistory() {
