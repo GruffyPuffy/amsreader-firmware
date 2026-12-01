@@ -409,7 +409,10 @@ void test_goe_history_handles_new_session_and_gaps(void) {
     GoEHistory h;
     time_t t0 = FRI + 22 * 3600;
     h.update(t0, 5000, 0, NAN);
-    h.update(t0 + 60, 200, 0, NAN);           // new session: counter restarted at 0
+    h.update(t0 + 30, 0, 0, NAN);             // unplugged
+    h.update(t0 + 50, 5000, 0, NAN, true);    // plugged in: still shows the old total
+    h.update(t0 + 55, 0, 0, NAN);             // counter restarts
+    h.update(t0 + 60, 200, 0, NAN);
     TEST_ASSERT_EQUAL_UINT16(200, h.inProgress().wh);
     h.update(t0 + 3 * 900 + 10, 300, 0, NAN); // two empty slots skipped (device off)
     TEST_ASSERT_EQUAL_UINT16(200, h.completed(GOE_HISTORY_SLOTS - 3).wh);
@@ -436,6 +439,21 @@ void test_goe_history_ignores_counter_dip_on_resume(void) {
     h.update(t0 + 60, 2995, 0, NAN);   // dip when charging resumes
     h.update(t0 + 120, 3100, 0, NAN);
     TEST_ASSERT_EQUAL_UINT16(100, h.inProgress().wh);
+    h.update(t0 + 180, 0, 0, NAN);      // dips all the way to 0 without unplugging
+    h.update(t0 + 240, 3150, 0, NAN);
+    TEST_ASSERT_EQUAL_UINT16(150, h.inProgress().wh);
+}
+
+void test_goe_history_slot_can_be_corrected(void) {
+    GoEHistory h;
+    time_t t0 = FRI + 2 * 3600;
+    h.update(t0, 0, 0, NAN);
+    h.update(t0 + 300, 3000, 0, NAN);
+    h.update(t0 + 900, 3000, 0, NAN);
+    TEST_ASSERT_TRUE(h.setCompletedWh(t0, 500));
+    TEST_ASSERT_EQUAL_UINT16(500, h.completed(GOE_HISTORY_SLOTS - 1).wh);
+    TEST_ASSERT_FALSE(h.setCompletedWh(t0 + 900, 1));   // in progress
+    TEST_ASSERT_FALSE(h.setCompletedWh(t0 + 60, 1));    // not a slot start
 }
 
 int main(void) {
@@ -470,5 +488,6 @@ int main(void) {
     RUN_TEST(test_goe_history_handles_new_session_and_gaps);
     RUN_TEST(test_goe_choose_current_prefers_slow_charging);
     RUN_TEST(test_goe_history_ignores_counter_dip_on_resume);
+    RUN_TEST(test_goe_history_slot_can_be_corrected);
     return UNITY_END();
 }

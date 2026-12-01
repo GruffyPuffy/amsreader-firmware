@@ -152,10 +152,12 @@ public:
         whFraction = 0;
     }
 
-    // Call regularly. `sessionWh` is the charger's energy since plug-in; it
-    // resets on a new session, which is detected as a decrease.
+    // Call regularly. `sessionWh` is the charger's energy since plug-in.
+    // `newSession` is true when the car was plugged in since the last call;
+    // only then may the counter restart. Any other decrease (the counter can
+    // dip when charging resumes) adds nothing.
     // Returns true when a slot was completed (worth persisting).
-    bool update(time_t now, float sessionWh, uint8_t flags, float price) {
+    bool update(time_t now, float sessionWh, uint8_t flags, float price, bool newSession = false) {
         time_t slotStart = now - (now % GOE_HISTORY_SLOT_SECONDS);
         bool rolled = false;
         if(currentStart == 0) {
@@ -170,24 +172,23 @@ public:
             rolled = true;
         }
 
+        // After plug-in the counter may still show the previous session for
+        // a moment; rebase on decreases until it starts counting up.
+        if(newSession) {
+            lastSessionWh = -1;
+            sessionFresh = true;
+        }
         if(sessionWh >= 0) {
-            if(lastSessionWh >= 0) {
-                // The counter can dip slightly when charging resumes; only a
-                // large drop means a new session counting up from zero.
-                float delta;
-                if(sessionWh >= lastSessionWh) delta = sessionWh - lastSessionWh;
-                else if(sessionWh < lastSessionWh * 0.5f && lastSessionWh - sessionWh > 500) delta = sessionWh;
-                else {
-                    delta = 0;
-                    sessionWh = lastSessionWh;
-                }
-                whFraction += delta;
+            if(sessionFresh && lastSessionWh >= 0 && sessionWh < lastSessionWh) lastSessionWh = sessionWh;
+            if(lastSessionWh >= 0 && sessionWh > lastSessionWh) {
+                sessionFresh = false;
+                whFraction += sessionWh - lastSessionWh;
                 uint32_t whole = (uint32_t) whFraction;
                 whFraction -= whole;
                 uint32_t sum = current.wh + whole;
                 current.wh = sum > 65535 ? 65535 : sum;
             }
-            lastSessionWh = sessionWh;
+            if(lastSessionWh < 0 || sessionWh > lastSessionWh) lastSessionWh = sessionWh;
         }
         current.flags |= flags;
         if(!isnan(price)) {
@@ -203,6 +204,14 @@ public:
     const GoESlotRecord& inProgress() const { return current; }
     time_t currentSlotStart() const { return currentStart; }
     time_t firstSlotStart() const { return currentStart == 0 ? 0 : currentStart - (time_t) GOE_HISTORY_SLOTS * GOE_HISTORY_SLOT_SECONDS; }
+
+    // Corrects a completed slot. Returns false if `start` is not in the ring.
+    bool setCompletedWh(time_t start, uint16_t wh) {
+        time_t first = firstSlotStart();
+        if(currentStart == 0 || start < first || start >= currentStart || (start - first) % GOE_HISTORY_SLOT_SECONDS) return false;
+        records[(head + (start - first) / GOE_HISTORY_SLOT_SECONDS) % GOE_HISTORY_SLOTS].wh = wh;
+        return true;
+    }
 
     // Raw ring access for persistence.
     GoESlotRecord* raw() { return records; }
@@ -228,4 +237,5 @@ private:
     GoESlotRecord current;
     float lastSessionWh;
     float whFraction;
+    bool sessionFresh = false;
 };

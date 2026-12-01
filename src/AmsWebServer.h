@@ -195,6 +195,7 @@ private:
 	void goeJson();
 	void goeLogDownload();
 	void goePlanJson();
+	void goeHistoryCorrect();
 	void goeLogClear();
 	#endif
 	void configFileUpload();

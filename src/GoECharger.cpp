@@ -521,7 +521,10 @@ void GoECharger::recordHistory(PriceService* prices) {
     if(pause.ownsPause()) flags |= GOE_SLOT_FUSE;
     float price = NAN;
     if(prices != NULL && prices->hasPrice()) price = prices->getCurrentPrice(PRICE_DIRECTION_IMPORT);
-    if(history.update(now, sessionEnergy, flags, price)) saveHistory();
+    bool connected = (flags & GOE_SLOT_CONNECTED) != 0;
+    bool plugged = connected && !historyConnected;
+    historyConnected = connected;
+    if(history.update(now, sessionEnergy, flags, price, plugged)) saveHistory();
 }
 
 struct GoEHistoryFileHeader {
@@ -529,6 +532,12 @@ struct GoEHistoryFileHeader {
     uint8_t head;
     uint32_t currentStart;
 } __attribute__((packed));
+
+bool GoECharger::correctHistory(time_t slotStart, uint16_t wh) {
+    if(!history.setCompletedWh(slotStart, wh)) return false;
+    saveHistory();
+    return true;
+}
 
 void GoECharger::saveHistory() {
     if(!LittleFS.begin()) return;

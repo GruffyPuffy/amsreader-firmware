@@ -139,6 +139,7 @@ void AmsWebServer::setup(AmsConfiguration* config, GpioConfig* gpioConfig, AmsDa
 	server.on(context + F("/goe.json"), HTTP_GET, std::bind(&AmsWebServer::goeJson, this));
 	server.on(context + F("/goe-log.csv"), HTTP_GET, std::bind(&AmsWebServer::goeLogDownload, this));
 	server.on(context + F("/goe-plan.json"), HTTP_GET, std::bind(&AmsWebServer::goePlanJson, this));
+	server.on(context + F("/goe-history"), HTTP_POST, std::bind(&AmsWebServer::goeHistoryCorrect, this));
 	server.on(context + F("/goe-log-clear"), HTTP_POST, std::bind(&AmsWebServer::goeLogClear, this));
 	#endif
 	server.on(context + F("/save"), HTTP_POST, std::bind(&AmsWebServer::handleSave, this));
@@ -1154,6 +1155,15 @@ void AmsWebServer::goePlanJson() {
 	pos += snprintf_P(buf + pos, BUF_SIZE_COMMON - pos, PSTR("]}"));
 	server.sendContent(buf, pos);
 	server.sendContent("");
+}
+
+// Corrects the energy of one completed 15-minute slot: s=<slot start epoch>&wh=<Wh>
+void AmsWebServer::goeHistoryCorrect() {
+	if(!checkSecurity(1))
+		return;
+	bool ok = goeCharger != NULL && server.hasArg(F("s")) && server.hasArg(F("wh"))
+		&& goeCharger->correctHistory((time_t) server.arg(F("s")).toInt(), (uint16_t) server.arg(F("wh")).toInt());
+	server.send(ok ? 200 : 400, MIME_JSON, ok ? F("{\"success\":true}") : F("{\"success\":false}"));
 }
 
 void AmsWebServer::goeLogDownload() {

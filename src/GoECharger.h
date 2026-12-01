@@ -94,6 +94,7 @@ public:
     float getWattsPerAmp() const { return wattsPerAmp; }
     float getPlanPrice(uint16_t slot) const { return slot < planSlots ? planPrices[slot] : NAN; }
     const GoEHistory& getHistory() const { return history; }
+    bool correctHistory(time_t slotStart, uint16_t wh);
 
     // Pure calculation kept public so its safety behaviour can be unit tested.
     static GoELoadCalculation calculateLimit(
@@ -218,6 +219,7 @@ private:
 
     GoEFuseGate fuseGate;
     GoEHistory history;
+    bool historyConnected = true; // assume connected at boot so a reboot is not a new session
     bool plan[GOE_SCHEDULE_MAX_SLOTS] = {};
     float planPrices[GOE_SCHEDULE_MAX_SLOTS] = {};
     uint16_t planSlots = 0;
