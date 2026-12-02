@@ -89,7 +89,9 @@ static inline uint16_t goePlanCheapest(const float* prices, uint16_t slots, uint
 class GoEFuseGate {
 public:
     static const uint8_t MIN_CURRENT = 6;
-    static const uint8_t RESUME_CURRENT = 8;
+    // 1 A above the minimum: with 7 A of room a 6 A plan can run, and the
+    // margin already sits inside the budget.
+    static const uint8_t RESUME_CURRENT = 7;
     static const uint32_t RESUME_DELAY_MS = 120000;
     static const uint32_t MIN_BLOCK_MS = 300000;
 

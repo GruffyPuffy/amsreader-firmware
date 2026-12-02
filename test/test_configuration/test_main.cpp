@@ -384,10 +384,20 @@ void test_goe_fuse_gate_waits_for_lasting_headroom(void) {
     TEST_ASSERT_FALSE(gate.update(1 * S, 7));
     TEST_ASSERT_TRUE(gate.update(2 * S, 5));         // boiler starts
     TEST_ASSERT_TRUE(gate.update(3 * M, 9));         // headroom, but not for 2 min yet
-    TEST_ASSERT_TRUE(gate.update(4 * M, 7));         // dips below 8 A again
+    TEST_ASSERT_TRUE(gate.update(4 * M, 6));         // dips below 7 A again
     TEST_ASSERT_TRUE(gate.update(5 * M, 9));
     TEST_ASSERT_TRUE(gate.update(6 * M, 9));
-    TEST_ASSERT_FALSE(gate.update(7 * M, 9));        // 2 min at >= 8 A and >= 5 min blocked
+    TEST_ASSERT_FALSE(gate.update(7 * M, 9));        // 2 min at >= 7 A and >= 5 min blocked
+}
+
+void test_goe_fuse_gate_resumes_with_room_for_six_amps(void) {
+    // 2 Dec 2026: budget dipped to 5 A, then stayed at 7 A for 47 minutes
+    // while the gate waited for 8 A and two planned slots were lost.
+    GoEFuseGate gate;
+    TEST_ASSERT_TRUE(gate.update(0, 5));
+    TEST_ASSERT_TRUE(gate.update(10 * S, 7));
+    TEST_ASSERT_TRUE(gate.update(3 * M, 7));
+    TEST_ASSERT_FALSE(gate.update(5 * M, 7));
 }
 
 void test_goe_history_accumulates_energy_per_slot(void) {
@@ -502,5 +512,6 @@ int main(void) {
     RUN_TEST(test_goe_history_ignores_counter_dip_on_resume);
     RUN_TEST(test_goe_history_slot_can_be_corrected);
     RUN_TEST(test_goe_daily_resets_day_on_reuse);
+    RUN_TEST(test_goe_fuse_gate_resumes_with_room_for_six_amps);
     return UNITY_END();
 }
