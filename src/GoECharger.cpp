@@ -337,7 +337,9 @@ void GoECharger::runSchedule(uint64_t now, uint8_t safe, PriceService* prices, T
     } else {
         updatePlan(prices, tz);
         time_t nowUtc = time(nullptr);
-        if(!overdue && sessionDeadline != 0 && nowUtc >= sessionDeadline) {
+        GoEEnergyNeed need = goeEnergyNeed(sessionEnergy, config.energyTarget * 1000.0f, 2000.0f);
+        if(!need.mandatory) overdue = false;
+        if(!overdue && goeShouldChargeOverdue(need, nowUtc, sessionDeadline)) {
             // Missed the ready-by time: finish as soon as the fuse allows.
             overdue = true;
             log.add(GOE_EV_OVERDUE, (int16_t) roundf(remainingWh / 100.0f));
@@ -367,10 +369,9 @@ void GoECharger::runSchedule(uint64_t now, uint8_t safe, PriceService* prices, T
 }
 
 void GoECharger::updatePlan(PriceService* prices, Timezone* tz) {
-    float target = config.energyTarget * 1000.0f - sessionEnergy;
-    // Past the expected need, keep topping up in cheap slots until the car
-    // stops by itself (its own charge limit decides).
-    remainingWh = target > 0 ? target : 2000.0f;
+    GoEEnergyNeed need = goeEnergyNeed(sessionEnergy, config.energyTarget * 1000.0f, 2000.0f);
+    remainingWh = need.remainingWh;
+    if(need.topUp) plannedCurrent = GoEFuseGate::MIN_CURRENT;
 
     time_t nowUtc = time(nullptr);
     if(tz == NULL || nowUtc < 1600000000) {
@@ -395,7 +396,8 @@ void GoECharger::updatePlan(PriceService* prices, Timezone* tz) {
     time_t start = midnight + (time_t) currentIndex * slotSeconds;
 
     int16_t lastKnown = havePrices ? prices->getLastKnownPricePoint(PRICE_DIRECTION_IMPORT) : -1;
-    if(start == planStart && lastKnown == plannedLastKnown && fabsf(remainingWh - plannedForWh) < 500) return;
+    bool sameNeed = remainingWh <= 0 ? plannedForWh <= 0 : plannedForWh > 0 && fabsf(remainingWh - plannedForWh) < 500;
+    if(start == planStart && lastKnown == plannedLastKnown && sameNeed) return;
     plannedLastKnown = lastKnown;
 
     deadline = tz->toUTC(goeNextDeadlineLocal(tz->toLocal(nowUtc), config.readyWeekday, config.readyWeekend));
@@ -417,7 +419,7 @@ void GoECharger::updatePlan(PriceService* prices, Timezone* tz) {
     // Prefer slow charging: the lowest current at which the need fits in
     // the time left. Watts per amp is learned while charging (phases, voltage).
     float wpa = wattsPerAmp > 0 ? wattsPerAmp : (phaseSwitchMode == 1 ? 1 : 3) * 230.0f;
-    plannedCurrent = goeChooseCurrent(remainingWh, wpa, slotMinutes, slots, GoEFuseGate::MIN_CURRENT, config.maxCurrent, 25);
+    plannedCurrent = goeChoosePlanCurrent(need, wpa, slotMinutes, slots, GoEFuseGate::MIN_CURRENT, config.maxCurrent, 25);
     uint16_t needed = goeSlotsNeeded(remainingWh, wpa * plannedCurrent, slotMinutes, 25);
     uint16_t previousCount = plannedCount;
     plannedCount = goePlanCheapest(planPrices, slots, needed, plan);

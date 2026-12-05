@@ -442,6 +442,25 @@ void test_goe_choose_current_prefers_slow_charging(void) {
     TEST_ASSERT_EQUAL_UINT8(6, goeChooseCurrent(8000, 230, 15, 40, 6, 12, 25));
 }
 
+void test_goe_top_up_is_finite_slow_and_never_overdue(void) {
+    GoEEnergyNeed target = goeEnergyNeed(14000, 15000, 2000);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 1000, target.remainingWh);
+    TEST_ASSERT_FALSE(target.topUp);
+    TEST_ASSERT_TRUE(target.mandatory);
+    TEST_ASSERT_TRUE(goeShouldChargeOverdue(target, FRI + 8 * 3600, FRI + 7 * 3600));
+
+    GoEEnergyNeed topUp = goeEnergyNeed(15500, 15000, 2000);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 1500, topUp.remainingWh);
+    TEST_ASSERT_TRUE(topUp.topUp);
+    TEST_ASSERT_FALSE(topUp.mandatory);
+    TEST_ASSERT_EQUAL_UINT8(6, goeChoosePlanCurrent(topUp, 690, 15, 1, 6, 12, 25));
+    TEST_ASSERT_FALSE(goeShouldChargeOverdue(topUp, FRI + 8 * 3600, FRI + 7 * 3600));
+
+    GoEEnergyNeed complete = goeEnergyNeed(17000, 15000, 2000);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 0, complete.remainingWh);
+    TEST_ASSERT_FALSE(goeShouldChargeOverdue(complete, FRI + 8 * 3600, FRI + 7 * 3600));
+}
+
 void test_goe_history_ignores_counter_dip_on_resume(void) {
     GoEHistory h;
     time_t t0 = FRI + 2 * 3600;
@@ -509,6 +528,7 @@ int main(void) {
     RUN_TEST(test_goe_history_accumulates_energy_per_slot);
     RUN_TEST(test_goe_history_handles_new_session_and_gaps);
     RUN_TEST(test_goe_choose_current_prefers_slow_charging);
+    RUN_TEST(test_goe_top_up_is_finite_slow_and_never_overdue);
     RUN_TEST(test_goe_history_ignores_counter_dip_on_resume);
     RUN_TEST(test_goe_history_slot_can_be_corrected);
     RUN_TEST(test_goe_daily_resets_day_on_reuse);

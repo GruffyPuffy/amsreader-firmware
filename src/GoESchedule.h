@@ -47,6 +47,26 @@ static inline uint8_t goeChooseCurrent(float energyWh, float wattsPerAmp, uint8_
     return maxCurrent;
 }
 
+struct GoEEnergyNeed {
+    float remainingWh;
+    bool topUp;
+    bool mandatory;
+};
+
+static inline GoEEnergyNeed goeEnergyNeed(float sessionWh, float targetWh, float topUpWh) {
+    if(sessionWh < targetWh) return { targetWh - sessionWh, false, true };
+    float remaining = targetWh + topUpWh - sessionWh;
+    return { remaining > 0 ? remaining : 0, true, false };
+}
+
+static inline uint8_t goeChoosePlanCurrent(const GoEEnergyNeed& need, float wattsPerAmp, uint8_t slotMinutes, uint16_t slots, uint8_t minCurrent, uint8_t maxCurrent, uint8_t bufferPct) {
+    return need.topUp ? minCurrent : goeChooseCurrent(need.remainingWh, wattsPerAmp, slotMinutes, slots, minCurrent, maxCurrent, bufferPct);
+}
+
+static inline bool goeShouldChargeOverdue(const GoEEnergyNeed& need, time_t now, time_t deadline) {
+    return need.mandatory && deadline != 0 && now >= deadline;
+}
+
 // Chooses the `needed` cheapest slots among `slots` (index 0 = now). Unknown
 // prices (NAN) count as the average known price, so known cheap slots are
 // preferred and the plan improves once tomorrow's prices are published. With
