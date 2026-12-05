@@ -10,6 +10,8 @@
 #include <stdint.h>
 #include <time.h>
 
+static constexpr float TESLA_DEFAULT_WH_PER_PCT = 775.0f;
+
 struct TeslaWhPerPctLearning {
     float whPerPct;
     float weight;

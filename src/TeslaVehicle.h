@@ -8,6 +8,7 @@
 
 #include <Arduino.h>
 #include <time.h>
+#include "TeslaSchedule.h"
 
 class TeslaVehicle {
 public:
@@ -87,7 +88,7 @@ private:
     float previousSoc = -1;
     float previousSessionWh = 0;
     float lastSessionWh = 0;
-    float whPerPct = 900;
+    float whPerPct = TESLA_DEFAULT_WH_PER_PCT;
     float learningWeight = 0;
 };
 

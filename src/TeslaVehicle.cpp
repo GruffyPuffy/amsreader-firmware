@@ -88,7 +88,7 @@ bool TeslaVehicle::storeRefreshToken(const char* token) {
         }
     }
     existing["refresh"] = token;
-    if(!existing["whPerPct"].is<float>()) existing["whPerPct"] = 900;
+    if(!existing["whPerPct"].is<float>()) existing["whPerPct"] = TESLA_DEFAULT_WH_PER_PCT;
     if(!existing["weight"].is<float>()) existing["weight"] = 0;
 
     File output = LittleFS.open(FILE_TESLA_AUTH_TMP, "w");
@@ -121,8 +121,9 @@ bool TeslaVehicle::load() {
     file.close();
     if(error || !doc["refresh"].is<const char*>()) return false;
     refreshToken = doc["refresh"].as<const char*>();
-    whPerPct = doc["whPerPct"] | 900.0f;
+    whPerPct = doc["whPerPct"] | TESLA_DEFAULT_WH_PER_PCT;
     learningWeight = doc["weight"] | 0.0f;
+    if(learningWeight <= 0) whPerPct = TESLA_DEFAULT_WH_PER_PCT;
     sessionActive = doc["sessionActive"] | false;
     wakeCount = doc["wakeCount"] | 0;
     if(wakeCount > 2) wakeCount = 2;

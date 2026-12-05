@@ -466,6 +466,7 @@ void test_tesla_estimator_tracks_delivered_energy(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 44.0f, teslaEstimateSoc(40, 1000, 4600, 900));
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 32400.0f, teslaRemainingWh(40, 80, 1000, 4600, 900));
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, teslaRemainingWh(80, 80, 0, 0, 900));
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 79.45f, teslaEstimateSoc(65, 0, 11200, TESLA_DEFAULT_WH_PER_PCT));
 }
 
 void test_tesla_estimator_learns_only_from_trusted_samples(void) {
