@@ -1279,7 +1279,8 @@ void AmsWebServer::handleSave() {
 	#endif
 		debugger->printf(PSTR("Received %d args for /save\n"), server.args());
 		for(uint8_t i = 0; i < server.args(); i++) {
-			debugger->printf_P(PSTR(" %s: %s\n"), server.argName(i).c_str(), server.arg(i).c_str());
+			debugger->printf_P(PSTR(" %s: %s\n"), server.argName(i).c_str(),
+				server.argName(i) == F("getk") ? "***" : server.arg(i).c_str());
 		}
 	#if defined(AMS_REMOTE_DEBUG)
 	}
@@ -1740,6 +1741,24 @@ void AmsWebServer::handleSave() {
 		if(server.hasArg(F("gex3"))) goe.phaseMap[2] = server.arg(F("gex3")).toInt();
 		config->setGoEChargerConfig(goe);
 	}
+
+	#if defined(ESP32)
+	bool teslaChanged = false;
+	if(server.hasArg(F("getd")) && server.arg(F("getd")) == F("true")) {
+		bool cleared = TeslaVehicle::clearCredential();
+		success &= cleared;
+		teslaChanged = cleared;
+	} else if(server.hasArg(F("getk"))) {
+		String token = server.arg(F("getk"));
+		token.trim();
+		if(token.length() > 0) {
+			bool stored = TeslaVehicle::storeRefreshToken(token.c_str());
+			success &= stored;
+			teslaChanged = stored;
+		}
+	}
+	if(teslaChanged && goeCharger != NULL) goeCharger->reloadTeslaCredential();
+	#endif
 
 	if(server.hasArg(F("r")) && server.arg(F("r")) == F("true")) {
 		if(ps != NULL) {

@@ -17,6 +17,9 @@
 class EnergyAccounting;
 class PriceService;
 class Timezone;
+#if defined(ESP32)
+class TeslaVehicle;
+#endif
 
 struct GoELoadCalculation {
     uint8_t limit;
@@ -26,6 +29,7 @@ struct GoELoadCalculation {
 class GoECharger {
 public:
     explicit GoECharger(Print* debugger);
+    ~GoECharger();
 
     void configure(const GoEChargerConfig& config);
     void loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accounting, PriceService* prices, Timezone* tz);
@@ -97,6 +101,20 @@ public:
     bool correctHistory(time_t slotStart, uint16_t wh);
     bool setDailyWh(uint8_t dayOfMonth, uint32_t wh);
     const GoEDaily& getDaily() const { return daily; }
+    bool hasTeslaEstimate() const;
+    float getTeslaObservedSoc() const;
+    float getTeslaEstimatedSoc() const;
+    float getTeslaTargetSoc() const;
+    float getTeslaWhPerPct() const;
+    float getTeslaLearningWeight() const;
+    time_t getTeslaLastSocTime() const;
+    uint8_t getTeslaWakeCount() const;
+    uint8_t getTeslaStatus() const;
+    int16_t getTeslaError() const;
+    bool isTeslaOnline() const;
+    void reloadTeslaCredential();
+    bool isRecoveryPlan() const { return recoveryPlan; }
+    time_t getSessionDeadline() const { return sessionDeadline; }
 
     // Pure calculation kept public so its safety behaviour can be unit tested.
     static GoELoadCalculation calculateLimit(
@@ -171,6 +189,9 @@ private:
     bool writeForce(uint8_t value);
 
     Print* debugger;
+#if defined(ESP32)
+    TeslaVehicle* tesla = NULL;
+#endif
     GoEChargerConfig config = {};
     GoEPauseController pause;
     GoELog log;
@@ -242,6 +263,7 @@ private:
     uint8_t plannedCurrent = 6;
     time_t sessionDeadline = 0;
     bool overdue = false; // latched until unplugged; car-done detection needs charging allowed
+    bool recoveryPlan = false;
     int8_t scheduleForce = -1; // frc we last wrote in schedule mode, -1 = none
     bool pendingNeutral = false;
     uint8_t offReason = 0;

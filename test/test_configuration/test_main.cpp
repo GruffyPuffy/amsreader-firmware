@@ -10,6 +10,7 @@
 #include "GoEPauseController.h"
 #include "ElprisetJustNuParser.h"
 #include "GoESchedule.h"
+#include "TeslaSchedule.h"
 #include <string>
 
 void setUp(void) {
@@ -461,6 +462,37 @@ void test_goe_top_up_is_finite_slow_and_never_overdue(void) {
     TEST_ASSERT_FALSE(goeShouldChargeOverdue(complete, FRI + 8 * 3600, FRI + 7 * 3600));
 }
 
+void test_tesla_estimator_tracks_delivered_energy(void) {
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 44.0f, teslaEstimateSoc(40, 1000, 4600, 900));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 32400.0f, teslaRemainingWh(40, 80, 1000, 4600, 900));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, teslaRemainingWh(80, 80, 0, 0, 900));
+}
+
+void test_tesla_estimator_learns_only_from_trusted_samples(void) {
+    TeslaWhPerPctLearning small = teslaLearnWhPerPct(40, 42, 0, 1800, 900, 10);
+    TEST_ASSERT_FALSE(small.accepted);
+
+    TeslaWhPerPctLearning learned = teslaLearnWhPerPct(40, 50, 0, 8000, 900, 10);
+    TEST_ASSERT_TRUE(learned.accepted);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 850.0f, learned.whPerPct);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 20.0f, learned.weight);
+
+    TeslaWhPerPctLearning outlier = teslaLearnWhPerPct(50, 60, 8000, 50000, learned.whPerPct, learned.weight);
+    TEST_ASSERT_FALSE(outlier.accepted);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, learned.whPerPct, outlier.whPerPct);
+}
+
+void test_tesla_recovery_has_two_hour_deadline(void) {
+    time_t ready = FRI + 8 * 3600;
+    TEST_ASSERT_FALSE(teslaRecoveryRequired(ready - 1, ready, 1000));
+    TEST_ASSERT_FALSE(teslaRecoveryRequired(ready, ready, 0));
+    TEST_ASSERT_TRUE(teslaRecoveryRequired(ready, ready, 1000));
+    TEST_ASSERT_EQUAL(ready + 2 * 3600, teslaRecoveryDeadline(ready));
+    TEST_ASSERT_TRUE(teslaRecoveryActive(ready, ready, 1000));
+    TEST_ASSERT_TRUE(teslaRecoveryActive(ready + 2 * 3600 - 1, ready, 1000));
+    TEST_ASSERT_FALSE(teslaRecoveryActive(ready + 2 * 3600, ready, 1000));
+}
+
 void test_goe_history_ignores_counter_dip_on_resume(void) {
     GoEHistory h;
     time_t t0 = FRI + 2 * 3600;
@@ -529,6 +561,9 @@ int main(void) {
     RUN_TEST(test_goe_history_handles_new_session_and_gaps);
     RUN_TEST(test_goe_choose_current_prefers_slow_charging);
     RUN_TEST(test_goe_top_up_is_finite_slow_and_never_overdue);
+    RUN_TEST(test_tesla_estimator_tracks_delivered_energy);
+    RUN_TEST(test_tesla_estimator_learns_only_from_trusted_samples);
+    RUN_TEST(test_tesla_recovery_has_two_hour_deadline);
     RUN_TEST(test_goe_history_ignores_counter_dip_on_resume);
     RUN_TEST(test_goe_history_slot_can_be_corrected);
     RUN_TEST(test_goe_daily_resets_day_on_reuse);

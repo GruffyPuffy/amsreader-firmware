@@ -68,6 +68,14 @@
       "timezone": "Time zone",
       "title": "General"
     },
+    "goe": {
+      "tesla_help": "The token is stored separately and is never returned by the web API, MQTT configuration, logs or configuration backups. At most two explicit vehicle wakes are allowed per plug-in session.",
+      "tesla_missing": "No authorization stored.",
+      "tesla_placeholder": "New Tesla refresh token (write-only)",
+      "tesla_remove": "Remove stored Tesla authorization",
+      "tesla_stored": "Authorization stored. Entering nothing leaves it unchanged.",
+      "tesla_title": "Tesla integration"
+    },
     "hw": {
       "ap_btn": "AP button",
       "han": {
@@ -449,6 +457,20 @@
       "latest": "Latest version",
       "no_one_click": "You have disabled one-click firmware upgrade, link to self-upgrade is disabled",
       "title": "Firmware"
+    },
+    "goe": {
+      "recovery_until": "Recovery plan until",
+      "sch_recovery": "Price-aware recovery",
+      "tesla_ago": "ago",
+      "tesla_confidence": "weight",
+      "tesla_error": "Tesla API error",
+      "tesla_estimated": "Estimated now",
+      "tesla_limit": "Limit",
+      "tesla_observed": "Observed",
+      "tesla_rate": "Learned wall energy",
+      "tesla_title": "Tesla estimate",
+      "tesla_waiting": "Waiting for the first charge-state reading",
+      "tesla_wakes": "wakes"
     },
     "mask": {
       "config": "Uploading configuration, please wait",

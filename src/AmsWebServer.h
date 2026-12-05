@@ -48,6 +48,9 @@
 #endif
 #if defined(GOE_CHARGER)
 #include "GoECharger.h"
+#if defined(ESP32)
+#include "TeslaVehicle.h"
+#endif
 #endif
 
 #include "LittleFS.h"

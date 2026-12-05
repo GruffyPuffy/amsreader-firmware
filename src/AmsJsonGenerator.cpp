@@ -21,6 +21,9 @@
 #endif
 #if defined(GOE_CHARGER)
 #include "GoECharger.h"
+#if defined(ESP32)
+#include "TeslaVehicle.h"
+#endif
 #endif
 
 // SNTP resyncs roughly hourly; flag the NTP service as degraded if no sync has
@@ -235,12 +238,14 @@ size_t AmsJsonGenerator::generateGoEChargerJson(GoECharger* charger, char* buf, 
         charger->getBindingConstraint(),
         charger->getLastError());
     if(charger->getMode() == GOE_MODE_SCHEDULE && pos > 0 && (size_t) pos < size) {
-        pos += snprintf_P(buf + pos, size - pos, PSTR("\"sch\":{\"now\":%s,\"blk\":%s,\"ov\":%s,\"done\":%s,\"dl\":%lu,\"need\":%.0f,\"cnt\":%u,\"cur\":%u,\"od\":%s,\"wpa\":%.0f,\"res\":%u,\"st\":%lu,\"runs\":["),
+        pos += snprintf_P(buf + pos, size - pos, PSTR("\"sch\":{\"now\":%s,\"blk\":%s,\"ov\":%s,\"done\":%s,\"dl\":%lu,\"rb\":%lu,\"rec\":%s,\"need\":%.0f,\"cnt\":%u,\"cur\":%u,\"od\":%s,\"wpa\":%.0f,\"res\":%u,\"st\":%lu,\"runs\":["),
             charger->isScheduledNow() ? "true" : "false",
             charger->isFuseBlocked() ? "true" : "false",
             charger->isManualOverride() ? "true" : "false",
             charger->isCarDone() ? "true" : "false",
             (unsigned long) charger->getDeadline(),
+            (unsigned long) charger->getSessionDeadline(),
+            charger->isRecoveryPlan() ? "true" : "false",
             charger->getRemainingWh(),
             charger->getPlannedCount(),
             charger->getPlannedCurrent(),
@@ -258,6 +263,24 @@ size_t AmsJsonGenerator::generateGoEChargerJson(GoECharger* charger, char* buf, 
             runs++;
         }
         if((size_t) pos < size) pos += snprintf_P(buf + pos, size - pos, PSTR("]},"));
+    }
+    if(pos > 0 && (size_t) pos < size) {
+        pos += snprintf_P(buf + pos, size - pos, PSTR("\"ts\":{\"cfg\":%s,\"st\":%u,\"err\":%d,\"on\":%s,\"soc\":%.1f,\"est\":%.1f,\"lim\":%.1f,\"at\":%lu,\"wpp\":%.1f,\"cf\":%.1f,\"wk\":%u},"),
+            #if defined(ESP32)
+            TeslaVehicle::hasCredential() ? "true" : "false",
+            #else
+            "false",
+            #endif
+            charger->getTeslaStatus(),
+            charger->getTeslaError(),
+            charger->isTeslaOnline() ? "true" : "false",
+            charger->getTeslaObservedSoc(),
+            charger->getTeslaEstimatedSoc(),
+            charger->getTeslaTargetSoc(),
+            (unsigned long) charger->getTeslaLastSocTime(),
+            charger->getTeslaWhPerPct(),
+            charger->getTeslaLearningWeight(),
+            charger->getTeslaWakeCount());
     }
     if(pos > 0 && (size_t) pos < size) pos += snprintf_P(buf + pos, size - pos, PSTR("\"ev\":["));
     const GoELog& log = charger->getLog();
@@ -563,7 +586,7 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 	);
 
 	// Local go-eCharger load balancing
-	EMIT(PSTR(",\"ge\":{\"e\":%s,\"h\":\"%s\",\"p\":%u,\"m\":%u,\"r\":%u,\"i\":%u,\"t\":%u,\"mo\":%u,\"pe\":%s,\"pl\":%.1f,\"cf\":%u,\"rw\":%u,\"re\":%u,\"et\":%u,\"x\":[%u,%u,%u]}"),
+	EMIT(PSTR(",\"ge\":{\"e\":%s,\"h\":\"%s\",\"p\":%u,\"m\":%u,\"r\":%u,\"i\":%u,\"t\":%u,\"mo\":%u,\"pe\":%s,\"pl\":%.1f,\"cf\":%u,\"rw\":%u,\"re\":%u,\"et\":%u,\"tc\":%s,\"x\":[%u,%u,%u]}"),
 		goe.enabled ? "true" : "false",
 		goe.host,
 		goe.port,
@@ -578,6 +601,11 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 		goe.readyWeekday,
 		goe.readyWeekend,
 		goe.energyTarget,
+		#if defined(ESP32)
+		TeslaVehicle::hasCredential() ? "true" : "false",
+		#else
+		"false",
+		#endif
 		goe.phaseMap[0], goe.phaseMap[1], goe.phaseMap[2]
 	);
 

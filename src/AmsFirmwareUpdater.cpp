@@ -832,6 +832,7 @@ bool AmsFirmwareUpdater::hasFiles() {
     if(LittleFS.exists(FILE_MONTHPLOT)) return true;
     if(LittleFS.exists(FILE_ENERGYACCOUNTING)) return true;
     if(LittleFS.exists(FILE_PRICE_CONF)) return true;
+    if(LittleFS.exists(FILE_TESLA_AUTH)) return true;
     return false;
 }
 
@@ -1123,6 +1124,7 @@ bool AmsFirmwareUpdater::moveLittleFsFromOldToApp1() {
     copyFile(&oldFs, &tmpFs, FILE_MONTHPLOT);
     copyFile(&oldFs, &tmpFs, FILE_ENERGYACCOUNTING);
     copyFile(&oldFs, &tmpFs, FILE_PRICE_CONF);
+    copyFile(&oldFs, &tmpFs, FILE_TESLA_AUTH);
     return true;
 }
 
@@ -1164,6 +1166,7 @@ bool AmsFirmwareUpdater::moveLittleFsFromApp1ToNew() {
     copyFile(&tmpFs, &newFs, FILE_MONTHPLOT);
     copyFile(&tmpFs, &newFs, FILE_ENERGYACCOUNTING);
     copyFile(&tmpFs, &newFs, FILE_PRICE_CONF);
+    copyFile(&tmpFs, &newFs, FILE_TESLA_AUTH);
     return true;
 }
 #elif defined(ESP8266)

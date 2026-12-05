@@ -85,6 +85,7 @@
     let loading = true;
     let loadError = "";
     let saving = false;
+    let teslaToken = "";
 
     let cloudenabled = false;
 
@@ -175,6 +176,7 @@
             return s;
         });
 
+        teslaToken = "";
         saving = false;
         push(basepath);
 	}
@@ -919,7 +921,22 @@
                         </div>
                         <input type="hidden" name="gerw" value={configuration.ge.rw}/>
                         <input type="hidden" name="gere" value={configuration.ge.re}/>
-                        <p class="text-xs text-gray-500">Slow charging is preferred: the plan uses the lowest current (from 6 A) at which the typical need (+25% for pauses) fits before the ready-by time, and books the cheapest slots for it. Max current is only used when time is short. Past the need it keeps topping up in cheap slots until the car stops by itself; if the ready-by time passes first, it charges right away until done.</p>
+                        <p class="text-xs text-gray-500">Slow charging is preferred: the plan uses the lowest current (from 6 A) at which the need (+25% capacity for pauses) fits before ready-by, and books the cheapest slots. With Tesla authorization, SoC and the car's charge limit determine the need; delivered go-e energy updates the estimate without waking the car. A missed target gets a price-aware two-hour recovery plan.</p>
+                        {#if sysinfo?.chip?.startsWith("esp32")}
+                            <div class="my-2 p-2 border border-gray-300 dark:border-gray-600 rounded">
+                                <strong class="text-xs">{translations.conf?.goe?.tesla_title ?? "Tesla integration"}</strong>
+                                <div class="text-xs text-gray-500 mb-1">
+                                    {configuration.ge.tc
+                                        ? (translations.conf?.goe?.tesla_stored ?? "Authorization stored. Entering nothing leaves it unchanged.")
+                                        : (translations.conf?.goe?.tesla_missing ?? "No authorization stored.")}
+                                </div>
+                                <textarea name="getk" bind:value={teslaToken} rows="2" class="in-s" placeholder={translations.conf?.goe?.tesla_placeholder ?? "New Tesla refresh token (write-only)"}></textarea>
+                                {#if configuration.ge.tc}
+                                    <label class="text-xs"><input type="checkbox" name="getd" value="true" class="rounded mb-1"/> {translations.conf?.goe?.tesla_remove ?? "Remove stored Tesla authorization"}</label>
+                                {/if}
+                                <p class="text-xs text-gray-500">{translations.conf?.goe?.tesla_help ?? "The token is stored separately and is never returned by the web API, MQTT configuration, logs or configuration backups. At most two explicit vehicle wakes are allowed per plug-in session."}</p>
+                            </div>
+                        {/if}
                     {/if}
                     <div class="my-1 grid grid-cols-2 gap-2">
                         <label>

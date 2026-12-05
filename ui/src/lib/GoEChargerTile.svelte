@@ -80,6 +80,7 @@
         return new Date(epoch * 1000).toLocaleDateString([], { weekday: "short" });
     }
     $: sch = charger?.sch;
+    $: ts = charger?.ts;
     $: planRuns = (sch?.runs ?? []).map(r => {
         const start = sch.st + r[0] * sch.res * 60;
         return { start, end: start + r[1] * sch.res * 60, now: r[0] == 0 };
@@ -89,8 +90,14 @@
         : sch.done ? (t.done ?? "Done (car stopped)")
         : sch.now && sch.blk ? (t.sch_fuse ?? "Paused – fuse")
         : sch.od ? (t.sch_overdue ?? "Charging (overdue)")
+        : sch.rec ? (t.sch_recovery ?? "Price-aware recovery")
         : sch.now ? (t.sch_charging ?? "Charging (planned)")
         : (t.sch_waiting ?? "Waiting for cheap slot");
+    const teslaStates = {
+        0: "Not configured", 1: "Idle", 2: "Refreshing authorization",
+        3: "Checking vehicle", 4: "Waking vehicle", 5: "Waiting for vehicle",
+        6: "Reading charge state", 7: "Ready", 8: "Retrying later"
+    };
 
     function force(v) { return t.force?.[v] ?? forceStates[v] ?? v; }
     function car(v) { return t.car_state?.[v] ?? carStates[v] ?? carStates[0]; }
@@ -201,7 +208,7 @@
             <div class="mb-3 text-xs">
                 <div class="flex justify-between">
                     <span class="text-gray-500">{t.plan ?? "Plan"}</span>
-                    <span>{t.ready_by ?? "Ready by"} <strong>{day(sch.dl)} {hhmm(sch.dl)}</strong></span>
+                    <span>{t.ready_by ?? "Ready by"} <strong>{day(sch.rb || sch.dl)} {hhmm(sch.rb || sch.dl)}</strong></span>
                 </div>
                 {#if charger.car >= 2 && charger.car <= 5 && !sch.done && !sch.ov}
                     <div class="text-gray-500">
@@ -209,6 +216,7 @@
                         {#if sch.wpa > 0}(≈{(sch.wpa * sch.cur / 1000).toFixed(1)} kW){/if}
                     </div>
                     {#if sch.od}<div class="text-yellow-600">{t.overdue ?? "Ready-by passed: charging until done"}</div>{/if}
+                    {#if sch.rec}<div class="text-yellow-600">{t.recovery_until ?? "Recovery plan until"} {hhmm(sch.dl)}</div>{/if}
                     <div class="flex flex-wrap gap-1 mt-1">
                         {#each planRuns as r}
                             <span class={r.now ? "bd-on" : "bd-off"}>{hhmm(r.start)}–{hhmm(r.end)}</span>
@@ -219,6 +227,31 @@
                 {:else if !(charger.car >= 2 && charger.car <= 5)}
                     <div class="text-gray-500">{t.plan_on_plugin ?? "Plans when a car is plugged in"}</div>
                 {/if}
+            </div>
+        {/if}
+
+        {#if ts?.cfg}
+            <div class="mb-3 p-2 border border-gray-300 dark:border-gray-600 rounded text-xs">
+                <div class="flex justify-between">
+                    <strong>{t.tesla_title ?? "Tesla estimate"}</strong>
+                    <span class="text-gray-500">{t.tesla_status?.[ts.st] ?? teslaStates[ts.st] ?? ts.st}</span>
+                </div>
+                {#if ts.soc >= 0}
+                    <div class="grid grid-cols-3 gap-2 mt-1">
+                        <span>{t.tesla_observed ?? "Observed"} <strong>{Number(ts.soc).toFixed(0)}%</strong></span>
+                        <span>{t.tesla_estimated ?? "Estimated now"} <strong>{Number(ts.est).toFixed(1)}%</strong></span>
+                        <span>{t.tesla_limit ?? "Limit"} <strong>{Number(ts.lim).toFixed(0)}%</strong></span>
+                    </div>
+                    <div class="text-gray-500">
+                        {t.tesla_rate ?? "Learned wall energy"}: {(Number(ts.wpp) / 1000).toFixed(3)} kWh/%
+                        · {t.tesla_confidence ?? "weight"} {Number(ts.cf).toFixed(0)}
+                        · {t.tesla_wakes ?? "wakes"} {ts.wk}/2
+                        {#if ts.at} · {Math.max(0, Math.round(Date.now() / 1000 - ts.at))} s {t.tesla_ago ?? "ago"}{/if}
+                    </div>
+                {:else}
+                    <div class="text-gray-500">{t.tesla_waiting ?? "Waiting for the first charge-state reading"} · {t.tesla_wakes ?? "wakes"} {ts.wk}/2</div>
+                {/if}
+                {#if ts.err}<div class="text-yellow-600">{t.tesla_error ?? "Tesla API error"}: {ts.err}</div>{/if}
             </div>
         {/if}
 

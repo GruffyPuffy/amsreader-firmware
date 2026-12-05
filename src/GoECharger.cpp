@@ -17,6 +17,10 @@
 #include "AmsStorage.h"
 #include "PriceService.h"
 #include "LocalDay.h"
+#include "TeslaSchedule.h"
+#if defined(ESP32)
+#include "TeslaVehicle.h"
+#endif
 
 #define GOE_ERROR_JSON              -100
 #define GOE_ERROR_RESPONSE          -101
@@ -25,6 +29,9 @@
 #define GOE_ERROR_MAIN_FUSE          -104
 
 GoECharger::GoECharger(Print* debugger) : debugger(debugger) {
+#if defined(ESP32)
+    tesla = new TeslaVehicle(debugger);
+#endif
     loadHistory();
     loadDaily();
     // A pause we owned before a reboot must still be handed back later.
@@ -36,6 +43,107 @@ GoECharger::GoECharger(Print* debugger) : debugger(debugger) {
             pause.adopt(millis64(), previous - '0');
         }
     }
+}
+
+GoECharger::~GoECharger() {
+#if defined(ESP32)
+    delete tesla;
+#endif
+}
+
+bool GoECharger::hasTeslaEstimate() const {
+#if defined(ESP32)
+    return tesla != NULL && tesla->hasEstimate();
+#else
+    return false;
+#endif
+}
+
+float GoECharger::getTeslaObservedSoc() const {
+#if defined(ESP32)
+    return tesla == NULL ? -1 : tesla->getObservedSoc();
+#else
+    return -1;
+#endif
+}
+
+float GoECharger::getTeslaEstimatedSoc() const {
+#if defined(ESP32)
+    return tesla == NULL ? -1 : tesla->getEstimatedSoc(sessionEnergy);
+#else
+    return -1;
+#endif
+}
+
+float GoECharger::getTeslaTargetSoc() const {
+#if defined(ESP32)
+    return tesla == NULL ? -1 : tesla->getTargetSoc();
+#else
+    return -1;
+#endif
+}
+
+float GoECharger::getTeslaWhPerPct() const {
+#if defined(ESP32)
+    return tesla == NULL ? 0 : tesla->getWhPerPct();
+#else
+    return 0;
+#endif
+}
+
+float GoECharger::getTeslaLearningWeight() const {
+#if defined(ESP32)
+    return tesla == NULL ? 0 : tesla->getLearningWeight();
+#else
+    return 0;
+#endif
+}
+
+time_t GoECharger::getTeslaLastSocTime() const {
+#if defined(ESP32)
+    return tesla == NULL ? 0 : tesla->getLastSocTime();
+#else
+    return 0;
+#endif
+}
+
+uint8_t GoECharger::getTeslaWakeCount() const {
+#if defined(ESP32)
+    return tesla == NULL ? 0 : tesla->getWakeCount();
+#else
+    return 0;
+#endif
+}
+
+uint8_t GoECharger::getTeslaStatus() const {
+#if defined(ESP32)
+    return tesla == NULL ? 0 : tesla->getStatus();
+#else
+    return 0;
+#endif
+}
+
+int16_t GoECharger::getTeslaError() const {
+#if defined(ESP32)
+    return tesla == NULL ? 0 : tesla->getLastError();
+#else
+    return 0;
+#endif
+}
+
+bool GoECharger::isTeslaOnline() const {
+#if defined(ESP32)
+    return tesla != NULL && tesla->isOnline();
+#else
+    return false;
+#endif
+}
+
+void GoECharger::reloadTeslaCredential() {
+#if defined(ESP32)
+    delete tesla;
+    tesla = new TeslaVehicle(debugger);
+#endif
 }
 
 void GoECharger::configure(const GoEChargerConfig& newConfig) {
@@ -138,6 +246,12 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
     trackChanges(newForceState);
     for(uint8_t i = 0; i < 3; i++) chargerCurrent[i] = latestChargerCurrent[i];
     detectCarDone(now);
+#if defined(ESP32)
+    if(tesla != NULL) {
+        bool connected = carState >= 2 && carState <= 5;
+        tesla->loop(connected, carState == 2, sessionEnergy);
+    }
+#endif
     if(carState == 2 && chargerPower > 1000) {
         float maxI = fmaxf(chargerCurrent[0], fmaxf(chargerCurrent[1], chargerCurrent[2]));
         if(maxI >= 4) {
@@ -315,9 +429,15 @@ void GoECharger::runSchedule(uint64_t now, uint8_t safe, PriceService* prices, T
         sessionDone = false;
         sessionDeadline = 0;
         overdue = false;
-    } else if(carDone) {
-        sessionDone = true;
+        recoveryPlan = false;
+    } else {
+        sessionDone = carDone;
     }
+#if defined(ESP32)
+    if(connected && tesla != NULL && tesla->hasEstimate()) {
+        sessionDone = sessionDone || tesla->isComplete();
+    }
+#endif
     if(manualOverride) {
         regulate(now, safe);
         return;
@@ -337,9 +457,21 @@ void GoECharger::runSchedule(uint64_t now, uint8_t safe, PriceService* prices, T
     } else {
         updatePlan(prices, tz);
         time_t nowUtc = time(nullptr);
-        GoEEnergyNeed need = goeEnergyNeed(sessionEnergy, config.energyTarget * 1000.0f, 2000.0f);
-        if(!need.mandatory) overdue = false;
-        if(!overdue && goeShouldChargeOverdue(need, nowUtc, sessionDeadline)) {
+        bool teslaEstimate = false;
+#if defined(ESP32)
+        teslaEstimate = tesla != NULL && tesla->hasEstimate();
+        if(tesla != NULL && tesla->needsVerification(nowUtc, sessionDeadline)) {
+            tesla->requestVerification();
+        }
+#endif
+        GoEEnergyNeed need = teslaEstimate
+            ? GoEEnergyNeed{ remainingWh, false, remainingWh > 0 }
+            : goeEnergyNeed(sessionEnergy, config.energyTarget * 1000.0f, 2000.0f);
+        bool recoveryRequired = teslaEstimate && teslaRecoveryRequired(nowUtc, sessionDeadline, remainingWh);
+        time_t hardDeadline = recoveryRequired ? teslaRecoveryDeadline(sessionDeadline) : sessionDeadline;
+        recoveryPlan = teslaEstimate && teslaRecoveryActive(nowUtc, sessionDeadline, remainingWh);
+        if(recoveryPlan || !need.mandatory) overdue = false;
+        if(!overdue && goeShouldChargeOverdue(need, nowUtc, hardDeadline)) {
             // Missed the ready-by time: finish as soon as the fuse allows.
             overdue = true;
             log.add(GOE_EV_OVERDUE, (int16_t) roundf(remainingWh / 100.0f));
@@ -369,7 +501,17 @@ void GoECharger::runSchedule(uint64_t now, uint8_t safe, PriceService* prices, T
 }
 
 void GoECharger::updatePlan(PriceService* prices, Timezone* tz) {
-    GoEEnergyNeed need = goeEnergyNeed(sessionEnergy, config.energyTarget * 1000.0f, 2000.0f);
+    bool teslaEstimate = false;
+#if defined(ESP32)
+    teslaEstimate = tesla != NULL && tesla->hasEstimate();
+#endif
+    GoEEnergyNeed need = teslaEstimate
+#if defined(ESP32)
+        ? GoEEnergyNeed{ tesla->getRemainingWh(sessionEnergy), false, tesla->getRemainingWh(sessionEnergy) > 0 }
+#else
+        ? GoEEnergyNeed{ 0, false, false }
+#endif
+        : goeEnergyNeed(sessionEnergy, config.energyTarget * 1000.0f, 2000.0f);
     remainingWh = need.remainingWh;
     if(need.topUp) plannedCurrent = GoEFuseGate::MIN_CURRENT;
 
@@ -396,11 +538,15 @@ void GoECharger::updatePlan(PriceService* prices, Timezone* tz) {
     time_t start = midnight + (time_t) currentIndex * slotSeconds;
 
     int16_t lastKnown = havePrices ? prices->getLastKnownPricePoint(PRICE_DIRECTION_IMPORT) : -1;
+    time_t normalDeadline = tz->toUTC(goeNextDeadlineLocal(tz->toLocal(nowUtc), config.readyWeekday, config.readyWeekend));
+    time_t planningDeadline = teslaEstimate && sessionDeadline != 0
+        && teslaRecoveryRequired(nowUtc, sessionDeadline, remainingWh)
+        ? teslaRecoveryDeadline(sessionDeadline)
+        : normalDeadline;
     bool sameNeed = remainingWh <= 0 ? plannedForWh <= 0 : plannedForWh > 0 && fabsf(remainingWh - plannedForWh) < 500;
-    if(start == planStart && lastKnown == plannedLastKnown && sameNeed) return;
+    if(start == planStart && lastKnown == plannedLastKnown && sameNeed && deadline == planningDeadline) return;
     plannedLastKnown = lastKnown;
-
-    deadline = tz->toUTC(goeNextDeadlineLocal(tz->toLocal(nowUtc), config.readyWeekday, config.readyWeekend));
+    deadline = planningDeadline;
     uint32_t window = deadline > start ? (uint32_t) (deadline - start) : 0;
     uint16_t slots = window / slotSeconds;
     if(slots == 0) slots = 1;
@@ -426,7 +572,7 @@ void GoECharger::updatePlan(PriceService* prices, Timezone* tz) {
     planSlots = slots;
     bool firstPlan = plannedForWh < 0;
     planStart = start;
-    if(firstPlan) sessionDeadline = deadline;
+    if(firstPlan) sessionDeadline = normalDeadline;
     plannedForWh = remainingWh;
     scheduledNow = plan[0];
 

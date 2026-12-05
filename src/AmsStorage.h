@@ -25,5 +25,8 @@
 #define FILE_GOE_STATE "/goe.state"
 #define FILE_GOE_HISTORY "/goe.hist"
 #define FILE_GOE_DAILY "/goe.days"
+#define FILE_TESLA_AUTH "/tesla-auth.json"
+#define FILE_TESLA_AUTH_TMP "/tesla-auth.tmp"
+#define FILE_TESLA_AUTH_BAK "/tesla-auth.bak"
 
 #endif
