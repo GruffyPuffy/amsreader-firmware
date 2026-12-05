@@ -45,6 +45,7 @@ static const uint64_t TESLA_POLL_INTERVAL_MS = 15ULL * 60ULL * 1000ULL;
 static const uint64_t TESLA_WAKE_POLL_MS = 5ULL * 1000ULL;
 static const uint64_t TESLA_WAKE_TIMEOUT_MS = 60ULL * 1000ULL;
 static const uint64_t TESLA_BACKOFF_MS = 5ULL * 60ULL * 1000ULL;
+static TeslaVehicle* activeTeslaVehicle = NULL;
 
 static bool replaceTeslaAuthFile() {
     LittleFS.remove(FILE_TESLA_AUTH_BAK);
@@ -58,8 +59,35 @@ static bool replaceTeslaAuthFile() {
     return true;
 }
 
+static bool readTeslaState(JsonDocument& doc) {
+    if(!LittleFS.begin() || !LittleFS.exists(FILE_TESLA_AUTH)) return false;
+    File file = LittleFS.open(FILE_TESLA_AUTH, "r");
+    if(!file) return false;
+    bool ok = deserializeJson(doc, file) == DeserializationError::Ok;
+    file.close();
+    return ok;
+}
+
+static bool writeTeslaState(JsonDocument& doc) {
+    if(!LittleFS.begin()) return false;
+    File output = LittleFS.open(FILE_TESLA_AUTH_TMP, "w");
+    if(!output) return false;
+    bool ok = serializeJson(doc, output) > 0;
+    output.close();
+    if(!ok) {
+        LittleFS.remove(FILE_TESLA_AUTH_TMP);
+        return false;
+    }
+    return replaceTeslaAuthFile();
+}
+
 TeslaVehicle::TeslaVehicle(Print* debugger) : debugger(debugger) {
+    activeTeslaVehicle = this;
     state = load() ? IDLE : UNCONFIGURED;
+}
+
+TeslaVehicle::~TeslaVehicle() {
+    if(activeTeslaVehicle == this) activeTeslaVehicle = NULL;
 }
 
 bool TeslaVehicle::hasCredential() {
@@ -80,33 +108,44 @@ bool TeslaVehicle::storeRefreshToken(const char* token) {
     if(length < 128 || length > 4096 || !LittleFS.begin()) return false;
 
     JsonDocument existing;
-    if(LittleFS.exists(FILE_TESLA_AUTH)) {
-        File input = LittleFS.open(FILE_TESLA_AUTH, "r");
-        if(input) {
-            deserializeJson(existing, input);
-            input.close();
-        }
-    }
+    readTeslaState(existing);
     existing["refresh"] = token;
     if(!existing["whPerPct"].is<float>()) existing["whPerPct"] = TESLA_DEFAULT_WH_PER_PCT;
     if(!existing["weight"].is<float>()) existing["weight"] = 0;
-
-    File output = LittleFS.open(FILE_TESLA_AUTH_TMP, "w");
-    if(!output) return false;
-    bool ok = serializeJson(existing, output) > 0;
-    output.close();
-    if(!ok) {
-        LittleFS.remove(FILE_TESLA_AUTH_TMP);
-        return false;
-    }
-    return replaceTeslaAuthFile() && hasCredential();
+    return writeTeslaState(existing) && hasCredential();
 }
 
 bool TeslaVehicle::clearCredential() {
-    if(!LittleFS.begin()) return false;
-    LittleFS.remove(FILE_TESLA_AUTH_TMP);
-    LittleFS.remove(FILE_TESLA_AUTH_BAK);
-    return !LittleFS.exists(FILE_TESLA_AUTH) || LittleFS.remove(FILE_TESLA_AUTH);
+    JsonDocument doc;
+    if(!readTeslaState(doc)) return !LittleFS.exists(FILE_TESLA_AUTH);
+    doc.remove("refresh");
+    doc.remove("sessionActive");
+    doc.remove("wakeCount");
+    return writeTeslaState(doc) && !hasCredential();
+}
+
+bool TeslaVehicle::getStoredModel(float& storedWhPerPct, float& storedWeight) {
+    JsonDocument doc;
+    readTeslaState(doc);
+    storedWhPerPct = doc["whPerPct"] | TESLA_DEFAULT_WH_PER_PCT;
+    storedWeight = doc["weight"] | 0.0f;
+    if(storedWhPerPct < 300 || storedWhPerPct > 2000) storedWhPerPct = TESLA_DEFAULT_WH_PER_PCT;
+    if(storedWeight < 0 || storedWeight > 100) storedWeight = 0;
+    return true;
+}
+
+bool TeslaVehicle::storeModel(float storedWhPerPct, float storedWeight) {
+    if(storedWhPerPct < 300 || storedWhPerPct > 2000 || storedWeight < 0 || storedWeight > 100) return false;
+    JsonDocument doc;
+    readTeslaState(doc);
+    doc["whPerPct"] = storedWhPerPct;
+    doc["weight"] = storedWeight;
+    if(!writeTeslaState(doc)) return false;
+    if(activeTeslaVehicle != NULL) {
+        activeTeslaVehicle->whPerPct = storedWhPerPct;
+        activeTeslaVehicle->learningWeight = storedWeight;
+    }
+    return true;
 }
 
 bool TeslaVehicle::load() {
@@ -114,16 +153,11 @@ bool TeslaVehicle::load() {
         LittleFS.rename(FILE_TESLA_AUTH_BAK, FILE_TESLA_AUTH);
     }
     if(!LittleFS.begin() || !LittleFS.exists(FILE_TESLA_AUTH)) return false;
-    File file = LittleFS.open(FILE_TESLA_AUTH, "r");
-    if(!file) return false;
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, file);
-    file.close();
-    if(error || !doc["refresh"].is<const char*>()) return false;
+    if(!readTeslaState(doc)) return false;
+    getStoredModel(whPerPct, learningWeight);
+    if(!doc["refresh"].is<const char*>()) return false;
     refreshToken = doc["refresh"].as<const char*>();
-    whPerPct = doc["whPerPct"] | TESLA_DEFAULT_WH_PER_PCT;
-    learningWeight = doc["weight"] | 0.0f;
-    if(learningWeight <= 0) whPerPct = TESLA_DEFAULT_WH_PER_PCT;
     sessionActive = doc["sessionActive"] | false;
     wakeCount = doc["wakeCount"] | 0;
     if(wakeCount > 2) wakeCount = 2;
@@ -139,15 +173,7 @@ bool TeslaVehicle::save() {
     doc["weight"] = learningWeight;
     doc["sessionActive"] = sessionActive;
     doc["wakeCount"] = wakeCount;
-    File output = LittleFS.open(FILE_TESLA_AUTH_TMP, "w");
-    if(!output) return false;
-    bool ok = serializeJson(doc, output) > 0;
-    output.close();
-    if(!ok) {
-        LittleFS.remove(FILE_TESLA_AUTH_TMP);
-        return false;
-    }
-    return replaceTeslaAuthFile() && hasCredential();
+    return writeTeslaState(doc) && hasCredential();
 }
 
 String TeslaVehicle::formEncode(const String& value) {

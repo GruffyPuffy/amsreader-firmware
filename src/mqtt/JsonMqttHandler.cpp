@@ -9,6 +9,9 @@
 #include "hexutils.h"
 #include "Uptime.h"
 #include "AmsJsonGenerator.h"
+#if defined(ESP32)
+#include "TeslaVehicle.h"
+#endif
 
 bool JsonMqttHandler::publish(AmsData* update, AmsData* previousState, EnergyAccounting* ea, PriceService* ps) {
     if(strlen(mqttConfig.publishTopic) == 0) {
@@ -1030,6 +1033,22 @@ void JsonMqttHandler::handleConfigMessage(JsonObject& configObj) {
             strlcpy(newConfig.language, uiObj[F("lang")], sizeof(newConfig.language));
         }
         config->setUiConfig(newConfig);
+    }
+
+    if(configObj.containsKey(F("ge"))) {
+        JsonObject goeObj = configObj[F("ge")];
+        if(goeObj.containsKey(F("tw"))) {
+            float currentWhPerPct;
+            float currentWeight;
+            TeslaVehicle::getStoredModel(currentWhPerPct, currentWeight);
+            float newWhPerPct = goeObj[F("tw")];
+            float newWeight = fabsf(newWhPerPct - currentWhPerPct) < 0.1f && goeObj.containsKey(F("tl"))
+                ? goeObj[F("tl")].as<float>()
+                : 0;
+            if(!TeslaVehicle::storeModel(newWhPerPct, newWeight)) {
+                debugger->printf_P(PSTR("Unable to store Tesla energy model\n"));
+            }
+        }
     }
 
     // System

@@ -931,6 +931,12 @@
                                         : (translations.conf?.goe?.tesla_missing ?? "No authorization stored.")}
                                 </div>
                                 <textarea name="getk" bind:value={teslaToken} rows="2" class="in-s" placeholder={translations.conf?.goe?.tesla_placeholder ?? "New Tesla refresh token (write-only)"}></textarea>
+                                <label class="block mt-1">
+                                    {translations.conf?.goe?.tesla_energy_model ?? "Wall energy per 1% SoC"}
+                                    <span class="flex"><input name="getw" bind:value={configuration.ge.tw} type="number" min="300" max="2000" step="1" class="in-f tr w-full"/><span class="in-post">Wh/%</span></span>
+                                </label>
+                                <input type="hidden" name="getl" value={configuration.ge.tl}/>
+                                <div class="text-xs text-gray-500">{translations.conf?.goe?.tesla_confidence ?? "Learning confidence"}: {Number(configuration.ge.tl).toFixed(0)}</div>
                                 {#if configuration.ge.tc}
                                     <label class="text-xs"><input type="checkbox" name="getd" value="true" class="rounded mb-1"/> {translations.conf?.goe?.tesla_remove ?? "Remove stored Tesla authorization"}</label>
                                 {/if}

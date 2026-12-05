@@ -13,10 +13,13 @@
 class TeslaVehicle {
 public:
     explicit TeslaVehicle(Print* debugger);
+    ~TeslaVehicle();
 
     static bool hasCredential();
     static bool storeRefreshToken(const char* token);
     static bool clearCredential();
+    static bool getStoredModel(float& whPerPct, float& weight);
+    static bool storeModel(float whPerPct, float weight);
 
     void loop(bool connected, bool charging, float sessionWh);
     void requestVerification();

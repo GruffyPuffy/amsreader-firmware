@@ -1744,6 +1744,18 @@ void AmsWebServer::handleSave() {
 
 	#if defined(ESP32)
 	bool teslaChanged = false;
+	if(server.hasArg(F("getw"))) {
+		float currentWhPerPct;
+		float currentWeight;
+		TeslaVehicle::getStoredModel(currentWhPerPct, currentWeight);
+		float newWhPerPct = server.arg(F("getw")).toFloat();
+		float newWeight = fabsf(newWhPerPct - currentWhPerPct) < 0.1f && server.hasArg(F("getl"))
+			? server.arg(F("getl")).toFloat()
+			: 0;
+		bool stored = TeslaVehicle::storeModel(newWhPerPct, newWeight);
+		success &= stored;
+		teslaChanged |= stored;
+	}
 	if(server.hasArg(F("getd")) && server.arg(F("getd")) == F("true")) {
 		bool cleared = TeslaVehicle::clearCredential();
 		success &= cleared;
@@ -2381,6 +2393,12 @@ void AmsWebServer::configFileDownload() {
 	server.send_P(200, MIME_PLAIN, PSTR("amsconfig\n"));
 	server.sendContent(buf, snprintf_P(buf, BUF_SIZE_COMMON, PSTR("version %s\n"), FirmwareVersion::VersionString));
 	server.sendContent(buf, snprintf_P(buf, BUF_SIZE_COMMON, PSTR("boardType %d\n"), sys.boardType));
+	#if defined(ESP32)
+	float teslaWhPerPct;
+	float teslaWeight;
+	TeslaVehicle::getStoredModel(teslaWhPerPct, teslaWeight);
+	server.sendContent(buf, snprintf_P(buf, BUF_SIZE_COMMON, PSTR("teslaWhPerPct %.1f\nteslaWeight %.1f\n"), teslaWhPerPct, teslaWeight));
+	#endif
 	
 	if(includeWifi) {
 		NetworkConfig network;

@@ -22,6 +22,7 @@
 #if defined(GOE_CHARGER)
 #include "GoECharger.h"
 #if defined(ESP32)
+#include "TeslaSchedule.h"
 #include "TeslaVehicle.h"
 #endif
 #endif
@@ -371,6 +372,11 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 
 	GoEChargerConfig goe;
 	config->getGoEChargerConfig(goe);
+	#if defined(ESP32)
+	float teslaWhPerPct = TESLA_DEFAULT_WH_PER_PCT;
+	float teslaWeight = 0;
+	TeslaVehicle::getStoredModel(teslaWhPerPct, teslaWeight);
+	#endif
 
 	// General
 	EMIT(PSTR(",\"g\":{\"t\":\"%s\",\"h\":\"%s\",\"s\":%d,\"u\":\"%s\",\"p\":\"%s\",\"c\":\"%s\"}"),
@@ -586,7 +592,8 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 	);
 
 	// Local go-eCharger load balancing
-	EMIT(PSTR(",\"ge\":{\"e\":%s,\"h\":\"%s\",\"p\":%u,\"m\":%u,\"r\":%u,\"i\":%u,\"t\":%u,\"mo\":%u,\"pe\":%s,\"pl\":%.1f,\"cf\":%u,\"rw\":%u,\"re\":%u,\"et\":%u,\"tc\":%s,\"x\":[%u,%u,%u]}"),
+	#if defined(ESP32)
+	EMIT(PSTR(",\"ge\":{\"e\":%s,\"h\":\"%s\",\"p\":%u,\"m\":%u,\"r\":%u,\"i\":%u,\"t\":%u,\"mo\":%u,\"pe\":%s,\"pl\":%.1f,\"cf\":%u,\"rw\":%u,\"re\":%u,\"et\":%u,\"tc\":%s,\"tw\":%.1f,\"tl\":%.1f,\"x\":[%u,%u,%u]}"),
 		goe.enabled ? "true" : "false",
 		goe.host,
 		goe.port,
@@ -601,13 +608,30 @@ void AmsJsonGenerator::generateConfigurationJson(AmsConfiguration* config, JsonS
 		goe.readyWeekday,
 		goe.readyWeekend,
 		goe.energyTarget,
-		#if defined(ESP32)
 		TeslaVehicle::hasCredential() ? "true" : "false",
-		#else
-		"false",
-		#endif
+		teslaWhPerPct,
+		teslaWeight,
 		goe.phaseMap[0], goe.phaseMap[1], goe.phaseMap[2]
 	);
+	#else
+	EMIT(PSTR(",\"ge\":{\"e\":%s,\"h\":\"%s\",\"p\":%u,\"m\":%u,\"r\":%u,\"i\":%u,\"t\":%u,\"mo\":%u,\"pe\":%s,\"pl\":%.1f,\"cf\":%u,\"rw\":%u,\"re\":%u,\"et\":%u,\"x\":[%u,%u,%u]}"),
+		goe.enabled ? "true" : "false",
+		goe.host,
+		goe.port,
+		goe.maxCurrent,
+		goe.safetyMargin,
+		goe.updateInterval,
+		goe.meterTimeout,
+		goe.mode,
+		goe.peakLimitEnabled ? "true" : "false",
+		goe.peakLimit / 1000.0f,
+		goe.circuitFuse,
+		goe.readyWeekday,
+		goe.readyWeekend,
+		goe.energyTarget,
+		goe.phaseMap[0], goe.phaseMap[1], goe.phaseMap[2]
+	);
+	#endif
 
 	EMIT(PSTR("}")); // End of config
 	#undef EMIT

@@ -70,6 +70,8 @@
     },
     "goe": {
       "tesla_help": "The token is stored separately and is never returned by the web API, MQTT configuration, logs or configuration backups. At most two explicit vehicle wakes are allowed per plug-in session.",
+      "tesla_confidence": "Learning confidence",
+      "tesla_energy_model": "Wall energy per 1% SoC",
       "tesla_missing": "No authorization stored.",
       "tesla_placeholder": "New Tesla refresh token (write-only)",
       "tesla_remove": "Remove stored Tesla authorization",

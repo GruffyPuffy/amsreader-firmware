@@ -18,6 +18,7 @@
 #include <ESP8266SSDP.h>
 ADC_MODE(ADC_VCC);
 #elif defined(ESP32)
+#include "TeslaSchedule.h"
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <ESP32SSDP.h>
@@ -36,6 +37,9 @@ ADC_MODE(ADC_VCC);
 #endif
 #if defined(GOE_CHARGER)
 #include "GoECharger.h"
+#endif
+#if defined(ESP32)
+#include "TeslaVehicle.h"
 #endif
 
 #define MAX_BOOT_CYCLES 8
@@ -2254,6 +2258,11 @@ void configFileParse() {
 	bool lEac = false;
 	bool sEa = false;
 	bool sDs = false;
+	#if defined(ESP32)
+		bool lTeslaModel = false;
+		float teslaWhPerPct = TESLA_DEFAULT_WH_PER_PCT;
+		float teslaWeight = 0;
+	#endif
 
 	ds.load();
 
@@ -2288,7 +2297,17 @@ void configFileParse() {
 			if(sys.boardType == 0xFF) {
 				sys.boardType = String(buf+10).toInt();
 			}
-		} else if(strncmp_P(buf, PSTR("netmode "), 8) == 0) {
+		}
+		#if defined(ESP32)
+		else if(strncmp_P(buf, PSTR("teslaWhPerPct "), 15) == 0) {
+			teslaWhPerPct = String(buf + 15).toFloat();
+			lTeslaModel = true;
+		} else if(strncmp_P(buf, PSTR("teslaWeight "), 12) == 0) {
+			teslaWeight = String(buf + 12).toFloat();
+			lTeslaModel = true;
+		}
+		#endif
+		else if(strncmp_P(buf, PSTR("netmode "), 8) == 0) {
 			if(!lNetwork) { config.getNetworkConfig(network); lNetwork = true; };
 			network.mode = String(buf+8).toInt();
 		} else if(strncmp_P(buf, PSTR("ssid "), 5) == 0) {
@@ -2885,6 +2904,11 @@ void configFileParse() {
 	if(lNtp) config.setNtpConfig(ntp);
 	if(lPrice) config.setPriceServiceConfig(price);
 	if(lEac) config.setEnergyAccountingConfig(eac);
+	#if defined(ESP32)
+	if(lTeslaModel && !TeslaVehicle::storeModel(teslaWhPerPct, teslaWeight)) {
+		debugW_P(PSTR("Unable to restore Tesla energy model"));
+	}
+	#endif
 	if(sDs) ds.save();
 	if(sEa) ea.save();
 	if(priceModifierCount > 0) ps->save();
