@@ -463,6 +463,9 @@
     "goe": {
       "recovery_until": "Recovery plan until",
       "sch_recovery": "Price-aware recovery",
+      "soc_bar_help": "fill: estimated now; white mark: last observed; green mark: wanted",
+      "soc_now": "SoC now",
+      "soc_wanted": "Wanted",
       "tesla_ago": "ago",
       "tesla_confidence": "weight",
       "tesla_error": "Tesla API error",

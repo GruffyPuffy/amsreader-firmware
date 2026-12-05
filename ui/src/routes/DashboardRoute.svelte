@@ -152,7 +152,7 @@
         </div>
     {/if}
     {#if sysinfo.goe && goePlan}
-        <GoEPlanChart data={goePlan} {translations}/>
+        <GoEPlanChart data={goePlan} charger={goe} {translations}/>
     {/if}
     {#if uiVisibility(sysinfo.ui.h, data.l1 && (data.l1.p > 0.01 || data.l2.p > 0.01 || data.l3.p > 0.01 || data.l1.q > 0.01 || data.l2.q > 0.01 || data.l3.q > 0.01))}
         <div class="cnt">

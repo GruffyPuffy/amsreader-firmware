@@ -4,6 +4,7 @@
     // for planned slots ahead), line = price,
     // bottom strip: green = charging allowed, red = held off by the fuse budget.
     export let data = null;
+    export let charger = null;
     export let translations = {};
 
     const SLOT = 15 * 60;
@@ -74,6 +75,13 @@
     $: plannedAhead = columns.slice(nowIndex).filter(c => c.planned).length;
     $: deadlineIndex = data?.dl ? (data.dl - columns[0]?.start) / SLOT : -1;
     $: labelEvery = columns.length > 120 ? 12 : 8;
+    $: tesla = charger?.ts;
+    $: observedSoc = Number(tesla?.soc);
+    $: estimatedSoc = Number(tesla?.est);
+    $: targetSoc = Number(tesla?.lim);
+    $: hasSoc = tesla?.cfg && observedSoc >= 0 && targetSoc > 0;
+    $: currentSoc = Math.max(0, Math.min(100, estimatedSoc >= 0 ? estimatedSoc : observedSoc));
+    $: wantedSoc = Math.max(0, Math.min(100, targetSoc));
 </script>
 
 {#if columns.length}
@@ -87,6 +95,28 @@
                 · {t.planned_ahead ?? "planned ahead"} <strong>{(plannedAhead * 15 / 60).toFixed(1)} h</strong>
             </span>
         </div>
+        {#if hasSoc}
+            <div class="mt-2 mb-1 text-xs">
+                <div class="flex flex-wrap justify-between gap-x-3">
+                    <span>
+                        {t.soc_now ?? "SoC now"} <strong>{currentSoc.toFixed(1)}%</strong>
+                        <span class="text-gray-500">({t.tesla_estimated ?? "estimated"})</span>
+                    </span>
+                    <span>{t.soc_wanted ?? "Wanted"} <strong>{wantedSoc.toFixed(0)}%</strong></span>
+                </div>
+                <div class="relative h-3 mt-1 rounded bg-gray-200 dark:bg-gray-700">
+                    <div class="absolute inset-y-0 left-0 rounded bg-blue-500" style="width:{currentSoc}%"></div>
+                    <div class="absolute -top-0.5 h-4 border-l-2 border-white dark:border-gray-900" style="left:{observedSoc}%"
+                        title="{t.tesla_observed ?? "Observed"} {observedSoc.toFixed(0)}%"></div>
+                    <div class="absolute -top-1 h-5 border-l-2 border-green-600" style="left:{wantedSoc}%"
+                        title="{t.soc_wanted ?? "Wanted"} {wantedSoc.toFixed(0)}%"></div>
+                </div>
+                <div class="text-gray-500">
+                    {t.tesla_observed ?? "Observed"} {observedSoc.toFixed(0)}%
+                    · {t.soc_bar_help ?? "fill: estimated now; white mark: last observed; green mark: wanted"}
+                </div>
+            </div>
+        {/if}
         <svg viewBox="0 0 {W} {H}" class="w-full" preserveAspectRatio="none" style="height: 13rem">
             {#each columns as c, i}
                 {#if c.planned}
