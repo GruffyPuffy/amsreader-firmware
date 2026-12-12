@@ -53,7 +53,7 @@ public:
     bool isPauseSuspended() const { return pause.isSuspended(); }
     uint8_t getCarState() const { return carState; }
     uint8_t getModelStatus() const { return modelStatus; }
-    bool isCarDone() const { return carDone || sessionDone; }
+    bool isCarDone() const { return carDone.isDone() || sessionDone; }
     bool isOverMax() const { return overMax; }
     uint8_t getMaxCurrent() const { return config.maxCurrent; }
     uint8_t getMainFuse() const { return mainFuse; }
@@ -217,9 +217,8 @@ private:
     bool forceByUs = false;
     uint8_t carState = 0;
     uint8_t modelStatus = 0;
-    bool carDone = false;
+    GoECarDoneDetector carDone;
     bool overMax = false;
-    uint64_t idleSince = 0;
     uint8_t chargerError = 0;
     uint8_t allowedCurrent = 0;
     uint8_t requestedCurrent = 0;

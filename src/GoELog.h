@@ -53,6 +53,7 @@ class GoELog {
 public:
     static const uint8_t RAM_EVENTS = 16;
     static const size_t MAX_FILE_SIZE = 40 * 1024;
+    static const size_t MIN_FREE_BYTES = 32 * 1024;
 
     void add(uint8_t code, int16_t a = 0, int16_t b = 0);
     void snapshot(const char* info);

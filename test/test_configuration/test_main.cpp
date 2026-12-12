@@ -401,6 +401,35 @@ void test_goe_fuse_gate_resumes_with_room_for_six_amps(void) {
     TEST_ASSERT_FALSE(gate.update(5 * M, 7));
 }
 
+void test_goe_car_done_stays_latched_while_charging_is_withheld(void) {
+    // 11 Dec 2026 04:29: car done, schedule switched it off, and 40 s later
+    // the cleared flag let the schedule switch it back on.
+    GoECarDoneDetector d;
+    TEST_ASSERT_FALSE(d.update(1 * S, true, 4, 11900, false));
+    TEST_ASSERT_FALSE(d.update(4 * M, true, 4, 11900, false));
+    TEST_ASSERT_TRUE(d.update(6 * M, true, 4, 11900, false));   // 5 min idle while allowed
+    TEST_ASSERT_FALSE(d.update(7 * M, false, 4, 11900, false));  // schedule turned it off
+    TEST_ASSERT_TRUE(d.isDone());
+    TEST_ASSERT_FALSE(d.update(60 * M, false, 4, 11900, false));
+    TEST_ASSERT_TRUE(d.isDone());
+    d.update(61 * M, false, 1, 11900, false);                    // unplugged
+    TEST_ASSERT_FALSE(d.isDone());
+}
+
+void test_goe_car_done_clears_when_car_draws_again(void) {
+    GoECarDoneDetector d;
+    d.update(1 * S, true, 4, 5000, false);
+    d.update(6 * M, true, 4, 5000, false);
+    TEST_ASSERT_TRUE(d.isDone());
+    d.update(7 * M, true, 4, 5000, true);
+    TEST_ASSERT_FALSE(d.isDone());
+    // Idle time only counts while charging is allowed.
+    d.update(8 * M, true, 4, 5000, false);
+    d.update(10 * M, false, 4, 5000, false);
+    TEST_ASSERT_FALSE(d.update(14 * M, true, 4, 5000, false));
+    TEST_ASSERT_FALSE(d.isDone());
+}
+
 void test_goe_history_accumulates_energy_per_slot(void) {
     GoEHistory h;
     time_t t0 = FRI + 22 * 3600;              // 22:00, slot boundary
@@ -569,5 +598,7 @@ int main(void) {
     RUN_TEST(test_goe_history_slot_can_be_corrected);
     RUN_TEST(test_goe_daily_resets_day_on_reuse);
     RUN_TEST(test_goe_fuse_gate_resumes_with_room_for_six_amps);
+    RUN_TEST(test_goe_car_done_stays_latched_while_charging_is_withheld);
+    RUN_TEST(test_goe_car_done_clears_when_car_draws_again);
     return UNITY_END();
 }

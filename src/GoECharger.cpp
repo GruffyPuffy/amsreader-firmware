@@ -339,7 +339,11 @@ void GoECharger::loop(AmsData& meter, uint16_t mainFuse, EnergyAccounting* accou
     bool below = safe < GoEPauseController::MIN_CURRENT;
     // Log with 1 A hysteresis so readings hovering around 6 A do not flood
     // the log; the control logic itself still uses the exact threshold.
-    if(below && !loggedBelow) {
+    // Without a car there is nothing to protect, so household load swings
+    // are not logged at all.
+    if(carState < 2 || carState > 5) {
+        loggedBelow = false;
+    } else if(below && !loggedBelow) {
         log.add(GOE_EV_BELOW_MIN, safe);
         loggedBelow = true;
     } else if(loggedBelow && safe >= GoEPauseController::MIN_CURRENT + 1) {
@@ -431,7 +435,7 @@ void GoECharger::runSchedule(uint64_t now, uint8_t safe, PriceService* prices, T
         overdue = false;
         recoveryPlan = false;
     } else {
-        sessionDone = carDone;
+        sessionDone = carDone.isDone();
     }
 #if defined(ESP32)
     if(connected && tesla != NULL && tesla->hasEstimate()) {
@@ -620,15 +624,7 @@ void GoECharger::detectCarDone(uint64_t now) {
     // session, yet it draws nothing: the car itself stopped (target SoC,
     // its own schedule). Requires 5 minutes to ride out short car pauses.
     bool drawing = chargerCurrent[0] >= 1.0f || chargerCurrent[1] >= 1.0f || chargerCurrent[2] >= 1.0f;
-    bool candidate = chargeAllowed && (carState == 3 || carState == 4) && sessionEnergy > 100 && !drawing;
-    if(!candidate) {
-        idleSince = 0;
-        carDone = false;
-        return;
-    }
-    if(idleSince == 0) idleSince = now;
-    if(!carDone && now - idleSince >= 300000) {
-        carDone = true;
+    if(carDone.update(now, chargeAllowed, carState, sessionEnergy, drawing)) {
         float tenths = sessionEnergy / 100.0f;
         log.add(GOE_EV_CAR_DONE, tenths > 32767 ? 32767 : (int16_t) tenths);
     }
@@ -642,8 +638,10 @@ void GoECharger::noteOwnForce(uint8_t value) {
 void GoECharger::writeSnapshot(uint64_t now, AmsData& meter, bool force) {
     bool connected = carState >= 2 && carState <= 5;
     if(!force && !(connected || pause.ownsPause())) return;
-    // Denser while actually charging, when heating and car overlap matters.
-    uint32_t interval = carState == 2 ? 120000 : 300000;
+    // State changes are logged as their own events; snapshots only add the
+    // currents behind them. Denser while charging, when heating and car
+    // overlap matters, and sparse while a car just sits connected.
+    uint32_t interval = carState == 2 ? 300000 : 1800000;
     if(!force && lastSnapshot != 0 && now - lastSnapshot < interval) return;
     lastSnapshot = now;
 

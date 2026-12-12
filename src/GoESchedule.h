@@ -145,6 +145,41 @@ private:
     uint64_t okSince = 0;
 };
 
+// Detects that the car stopped drawing on its own (target SoC, its own timer)
+// and latches that until the car is unplugged or draws again. It must stay set
+// while charging is withheld: the schedule switches a finished car off, and
+// clearing the flag then would switch it straight back on a minute later.
+class GoECarDoneDetector {
+public:
+    static const uint32_t IDLE_MS = 300000;
+
+    // Returns true on the update that latches.
+    bool update(uint64_t now, bool chargeAllowed, uint8_t carState, float sessionWh, bool drawing) {
+        bool idleCar = (carState == 3 || carState == 4) && sessionWh > 100 && !drawing;
+        if(!idleCar) {
+            done = false;
+            idleSince = 0;
+            return false;
+        }
+        if(!chargeAllowed) {
+            idleSince = 0;
+            return false;
+        }
+        if(idleSince == 0) idleSince = now;
+        if(!done && now - idleSince >= IDLE_MS) {
+            done = true;
+            return true;
+        }
+        return false;
+    }
+
+    bool isDone() const { return done; }
+
+private:
+    bool done = false;
+    uint64_t idleSince = 0;
+};
+
 #define GOE_HISTORY_SLOTS 96      // 24 h of 15-minute slots
 #define GOE_HISTORY_SLOT_SECONDS 900
 

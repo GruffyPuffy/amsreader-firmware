@@ -24,6 +24,19 @@ static uint32_t clockNow() {
     return now > 1600000000 ? (uint32_t) now : 0;
 }
 
+static size_t fsFreeBytes() {
+#if defined(ESP32)
+    size_t total = LittleFS.totalBytes();
+    size_t used = LittleFS.usedBytes();
+#else
+    FSInfo info;
+    if(!LittleFS.info(info)) return 0;
+    size_t total = info.totalBytes;
+    size_t used = info.usedBytes;
+#endif
+    return used < total ? total - used : 0;
+}
+
 void GoELog::add(uint8_t code, int16_t a, int16_t b) {
     GoEEvent& e = events[head];
     e.time = clockNow();
@@ -108,8 +121,17 @@ void GoELog::append(uint32_t time, uint32_t uptime, const char* kind, const char
         if(current) current.close();
         if(fileSize > MAX_FILE_SIZE) {
             if(LittleFS.exists(FILE_GOE_LOG_OLD)) LittleFS.remove(FILE_GOE_LOG_OLD);
-            LittleFS.rename(FILE_GOE_LOG, FILE_GOE_LOG_OLD);
+            // A failed rename would otherwise let the file grow without bound.
+            if(!LittleFS.rename(FILE_GOE_LOG, FILE_GOE_LOG_OLD)) LittleFS.remove(FILE_GOE_LOG);
         }
+    }
+
+    // The log is the only file that grows, so it must never take the space
+    // the plot, accounting and price files need when they are rewritten.
+    // Give up the older half first, then stop logging.
+    if(fsFreeBytes() < MIN_FREE_BYTES) {
+        if(LittleFS.exists(FILE_GOE_LOG_OLD)) LittleFS.remove(FILE_GOE_LOG_OLD);
+        if(fsFreeBytes() < MIN_FREE_BYTES) return;
     }
 
     char stamp[24] = "";
