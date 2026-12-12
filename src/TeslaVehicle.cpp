@@ -472,7 +472,12 @@ void TeslaVehicle::loop(bool isConnected, bool isCharging, float sessionWh) {
             }
             break;
         case BACKOFF:
-            state = accessToken.length() > 0 ? READY : REFRESH_TOKEN;
+            // A request that failed before the vehicle was listed (e.g. the
+            // first one after boot) must list it again; READY alone only
+            // polls a car it has already seen online.
+            if(accessToken.length() == 0) state = REFRESH_TOKEN;
+            else if(vehicleId.length() == 0) state = LIST_PRODUCTS;
+            else state = READY;
             break;
         default:
             break;
