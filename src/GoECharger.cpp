@@ -457,6 +457,13 @@ void GoECharger::runSchedule(uint64_t now, uint8_t safe, PriceService* prices, T
         scheduledNow = false;
     } else if(sessionDone) {
         reason = GOE_OFF_DONE;
+        // Drop a plan made before the session was known to be done (e.g.
+        // from the energy target before the Tesla was read), so the UI does
+        // not show slots that will never run. planStart = 0 forces a fresh
+        // plan if the session stops being done.
+        planSlots = plannedCount = 0;
+        planStart = 0;
+        remainingWh = 0;
         scheduledNow = false;
     } else {
         updatePlan(prices, tz);
