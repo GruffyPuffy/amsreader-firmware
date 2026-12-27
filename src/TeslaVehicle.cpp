@@ -45,6 +45,7 @@ static const uint64_t TESLA_POLL_INTERVAL_MS = 15ULL * 60ULL * 1000ULL;
 static const uint64_t TESLA_WAKE_POLL_MS = 5ULL * 1000ULL;
 static const uint64_t TESLA_WAKE_TIMEOUT_MS = 60ULL * 1000ULL;
 static const uint64_t TESLA_BACKOFF_MS = 5ULL * 60ULL * 1000ULL;
+static const uint64_t TESLA_SLEEP_CHECK_MS = 10ULL * 60ULL * 1000ULL;
 static TeslaVehicle* activeTeslaVehicle = NULL;
 
 static bool replaceTeslaAuthFile() {
@@ -469,6 +470,15 @@ void TeslaVehicle::loop(bool isConnected, bool isCharging, float sessionWh) {
             } else if(accessExpiresAt != 0 && time(nullptr) >= accessExpiresAt - 300) {
                 allowWake = false;
                 state = REFRESH_TOKEN;
+            } else if(!online && vehicleId.length() > 0 && now >= nextSleepCheck) {
+                // The summary does not wake the car. It is awake briefly after
+                // the owner changes the charge limit in the app, so this is how
+                // a new limit is seen while the schedule holds charging off.
+                nextSleepCheck = now + TESLA_SLEEP_CHECK_MS;
+                if(readVehicleSummary() && online) {
+                    allowWake = false;
+                    state = READ_CHARGE_STATE;
+                }
             }
             break;
         case BACKOFF:

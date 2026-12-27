@@ -74,6 +74,7 @@ private:
     uint64_t nextAction = 0;
     uint64_t wakeStarted = 0;
     uint64_t nextOnlinePoll = 0;
+    uint64_t nextSleepCheck = 0;
     bool connected = false;
     bool charging = false;
     bool online = false;
