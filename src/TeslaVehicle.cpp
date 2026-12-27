@@ -45,7 +45,7 @@ static const uint64_t TESLA_POLL_INTERVAL_MS = 15ULL * 60ULL * 1000ULL;
 static const uint64_t TESLA_WAKE_POLL_MS = 5ULL * 1000ULL;
 static const uint64_t TESLA_WAKE_TIMEOUT_MS = 60ULL * 1000ULL;
 static const uint64_t TESLA_BACKOFF_MS = 5ULL * 60ULL * 1000ULL;
-static const uint64_t TESLA_SLEEP_CHECK_MS = 10ULL * 60ULL * 1000ULL;
+static const uint64_t TESLA_SLEEP_CHECK_MS = 5ULL * 60ULL * 1000ULL;
 static TeslaVehicle* activeTeslaVehicle = NULL;
 
 static bool replaceTeslaAuthFile() {
