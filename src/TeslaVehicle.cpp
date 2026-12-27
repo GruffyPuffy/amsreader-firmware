@@ -498,6 +498,11 @@ void TeslaVehicle::requestVerification() {
     if(connected && wakeCount < 2) verificationRequested = true;
 }
 
+// Wakes the car only while the session's wake budget lasts (LIST_PRODUCTS).
+void TeslaVehicle::requestRead() {
+    if(connected) verificationRequested = true;
+}
+
 bool TeslaVehicle::needsVerification(time_t now, time_t readyBy) const {
     if(!hasEstimate() || complete || wakeCount >= 2 || verificationRequested || readyBy == 0) return false;
     if(now < readyBy - 90 * 60) return false;

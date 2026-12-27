@@ -827,6 +827,14 @@ bool GoECharger::readStatus(float chargerCurrent[3], uint8_t& activePhases, uint
     uint8_t newModelStatus = doc["modelStatus"].is<uint8_t>() ? doc["modelStatus"].as<uint8_t>() : 0;
     if(seenInitialized) {
         if(newCar != carState) log.add(GOE_EV_CAR, carState, newCar);
+#if defined(ESP32)
+        // Between waiting (3) and finished (4/5) without charging (2) involved,
+        // the change came from the car, not from our start/stop: typically its
+        // charge limit was changed, or it was replugged faster than we poll.
+        if(tesla != NULL && newCar != carState && carState >= 3 && carState <= 5 && newCar >= 3 && newCar <= 5) {
+            tesla->requestRead();
+        }
+#endif
         if(newAmp != requestedCurrent) log.add(GOE_EV_AMP, requestedCurrent, newAmp);
         if(newError != chargerError && newError != 0) log.add(GOE_EV_CHARGER_ERROR, newError);
         if(newModelStatus != modelStatus) log.add(GOE_EV_REASON, modelStatus, newModelStatus);

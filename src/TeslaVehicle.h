@@ -23,6 +23,7 @@ public:
 
     void loop(bool connected, bool charging, float sessionWh);
     void requestVerification();
+    void requestRead();
     bool needsVerification(time_t now, time_t readyBy) const;
 
     bool hasEstimate() const { return observedSoc >= 0 && targetSoc > 0; }
